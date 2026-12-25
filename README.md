@@ -1,0 +1,52 @@
+# lrc-n7-lean-replay
+
+Continuous-integration repository for Lean 4 replays and clean rebuilds of the N_7 = 2 development (Rifford's covering
+form of the lonely runner problem, N_d and delta_d = 1/(d+2)). It contains only the Lean sources needed to build the
+target modules, the build scripts and the GitHub Actions workflows. Author: Vico Bonfioli (GitHub: ElVec1o).
+Licence: CC-BY-4.0 (`LICENSE.md`). Not peer reviewed. No release, no DOI.
+
+## Status
+
+Work in progress. Nothing in this repository is a claim that N_7 = 2 is proved: the point of the repository is to
+find out, on neutral machines, which modules compile from the shipped sources and with which axioms. See the workflow
+runs under the Actions tab for the actual results; the README does not record results that no run has produced.
+Known open items of the development (not in this repository): the K = 5 slab data for [8,16) and [16,32] beyond the
+modules listed below, the St(7) certificate, `LemmaU`, `St 6 L26`.
+
+## Contents
+
+- `LRSpectrumFull/Delta5/...`: 330 Lean modules, the import closure (computed from the `import` lines) of the target
+  groups below. Sources are copied byte for byte from the development tree. Mathlib (`v4.30.0`) is the only
+  dependency and comes from the official cache.
+- `scripts/ci/`: `plan.py` (groups and dependency order), `build.sh` (one `lean` process per module, ledger with hashes,
+  wall time and peak memory), `axioms.sh` (sweep of every constant of the target modules; fails on `sorryAx` or any
+  axiom besides `propext`, `Classical.choice`, `Quot.sound`), `scan.py` (no `sorry`, `native_decide`, `axiom` after
+  comments and strings are removed), `setup.sh`, `fetch_assets.sh`.
+- Target groups (`python3 scripts/ci/plan.py groups`): `plan-all` (Plan.All.Frame/Route/Final), `new-a`, `new-c`,
+  `new-d`, `new-fp`, `new-t2`, `new-tlb`, `k5-core` (K5.Assembly, CLeaf, PFSound*, PFTable), `k5-st9` (St9 files),
+  `k5-pf32` (K5.Data.PF32), `data-b9s` (Packed.Data.B9S, a 5,244-leaf kernel box on the packed checker), `k6`,
+  `k7-tiles`, `n7-small` (N7 modules except `Main` and `LRC7`), `worst-time`.
+- Not included on purpose: `New.B` (its `FAT56` imports the 4,387-module RiffordN5 development, which lives in
+  <https://github.com/ElVec1o/rifford-n5-lean>), `N7.Main` and `N7.LRC7` (28,000 data modules).
+
+## Workflows (all `workflow_dispatch` only)
+
+- `build-targets`: input `set` = `all`, `clean`, `replay` or one group name. One job per group; each job compiles the closure of its group
+  and sweeps the axioms.
+- `replay-data`: the generated data modules (`Packed/Data/*`, PF layer, St trees, tiles), one job each. A new generated
+  data module dropped into `LRSpectrumFull/Delta5/Packed/Data/` becomes a job automatically (`data-<name>`). Files over 50 MB
+  do not go into git: list them in `assets.txt` (name, sha256, destination) and attach them to a pre-release `data-assets`
+  of this repository (no Zenodo integration).
+- `clean-rebuild`: the six owed clean rebuilds (WorstTime, New/T2, New/TLB, New/A, New/C, K7/Tiles), one target at a time (`max-parallel: 1`).
+
+## AI disclosure
+
+The Lean sources, the certificates they check, the scripts and this repository were produced with heavy assistance of
+AI systems (Anthropic Claude models) under the direction of the author, who is responsible for the content. The Lean
+kernel, not the AI, is the arbiter of correctness; the workflows exist so that anyone can check what compiles.
+
+## Credits
+
+Rifford's covering formulation of the lonely runner problem and the notation N_d; the tight-8 classification and
+finiteness work of other authors on which parts of the N_7 reduction rest (see the author's papers); Lean 4 and
+Mathlib, whose cache supplies the dependency builds. Prior work is cited in the accompanying papers, not here.

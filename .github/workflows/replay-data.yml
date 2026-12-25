@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-data: kernel replay of the generated data modules (Packed/Data/*, K5 PF layer, St trees, tiles); each module is its own matrix job.
+# Only Mathlib and its dependencies come from `lake exe cache get`; every module of this repository is compiled from the shipped
+# sources, one `lean` process at a time, in dependency order (never a whole-tree `lake build`).  No actions cache.
+# Per job: source scan (no sorry / native_decide / axiom), build of the closure of ONE target group, axiom sweep of every
+# constant of the group's target modules (FAIL on sorryAx or any axiom other than propext, Classical.choice, Quot.sound),
+# logs + ledger (module, hashes, wall seconds, peak RSS) uploaded.  Triggered ONLY by hand (workflow_dispatch).
+name: replay-data
+on:
+  workflow_dispatch:
+    inputs:
+      set:
+        description: "replay (all data groups) or one group name, e.g. data-b9s"
+        type: string
+        default: replay
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      groups: ${{ steps.m.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SET: ${{ inputs.set }}
+        run: python3 scripts/ci/plan.py matrix "$SET" | tee -a "$GITHUB_OUTPUT"
+
+  job:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: optional large data assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/fetch_assets.sh
+      - name: build the closure of ${{ matrix.group }}
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list ${{ matrix.group }} | tee out/list-${{ matrix.group }}.txt | wc -l
+          scripts/ci/build.sh out/list-${{ matrix.group }}.txt ${{ matrix.group }}
+      - name: axioms of ${{ matrix.group }}
+        run: scripts/ci/axioms.sh ${{ matrix.group }}
+      - name: resources
+        if: always()
+        run: |
+          awk -F'\t' '{s+=$4; if($5>m)m=$5} END{printf "modules=%d wall_sum=%ds peak_rss=%dMB\n", NR, s, m/1024}' out/ledger-${{ matrix.group }}.tsv | tee out/summary-${{ matrix.group }}.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.group }}
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/summary-*.txt
+            out/logs
+          overwrite: true
