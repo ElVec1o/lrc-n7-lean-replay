@@ -28,6 +28,7 @@ lemma bad_phase {c v X τ : ℝ} (hc : 0 < c) (hv : 0 < v) (h : nd (X + τ * v) 
   have hp : 0 < c / v := div_pos hc hv
   have e : c * τ - -(X * c / v) - (k : ℝ) * (c / v) = c / v * (X + τ * v - k) := by
     field_simp
+    ring
   rw [e, abs_mul, abs_of_pos hp]
   have := mul_lt_mul_of_pos_left hk hp
   linarith
