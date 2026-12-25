@@ -18,6 +18,7 @@ modules listed below, the St(7) certificate, `LemmaU`, `St 6 L26`.
 - `LRSpectrumFull/Delta5/...`: 330 Lean modules, the import closure (computed from the `import` lines) of the target
   groups below. Sources are copied byte for byte from the development tree. Mathlib (`v4.30.0`) is the only
   dependency and comes from the official cache.
+- `data/zone`, `data/phase4`: 40 generated text files (27 MB) read by `zone_parts` data macros of the WorstTime modules (hashes in `SOURCES.sha256`).
 - `scripts/ci/`: `plan.py` (groups and dependency order), `build.sh` (one `lean` process per module, ledger with hashes,
   wall time and peak memory), `axioms.sh` (sweep of every constant of the target modules; fails on `sorryAx` or any
   axiom besides `propext`, `Classical.choice`, `Quot.sound`), `scan.py` (no `sorry`, `native_decide`, `axiom` after
