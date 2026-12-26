@@ -85,16 +85,18 @@ fn main() {
             writeln!(fl, "\nset_option maxRecDepth 100000\n\nopen RiffordN6D9 RiffordN6D9.Ck Delta5.K5.StFast Delta5.Plan.K5\n\nnamespace {}\n", ns).unwrap();
             let lens: Vec<usize> = (0..ng).map(|g| ((g + 1) * gsz).min(nsl) - g * gsz).collect();
             let gd = |g: usize| format!("Grp{}", g);
-            let mut dsx = format!("{}.ds", gd(0)); let mut acc = lens[0]; let mut okn = format!("{}.ok", gd(0));
-            let mut lensum: Vec<String> = vec![format!("{}.len", gd(0))];
+            // linear chain (no simp over growing terms): DS<k> = DS<k-1> ++ Grp<k>.ds, Len<k> : DS<k>.length = acc<k>, J<k> by allB_join
+            let mut acc = lens[0];
+            writeln!(fl, "noncomputable def DS0 : List (List Nat) := Grp0.ds\ntheorem Len0 : DS0.length = {a} := Grp0.len\ntheorem J0 : allB Stm noCells 0 Cel 0 DS0 = true := Grp0.ok\n", a = acc).unwrap();
             for g in 1..ng {
-                let hn = if g == 1 { format!("{}.len", gd(0)) } else { format!("(by simp [{}])", lensum.join(", ")) };
-                writeln!(fl, "theorem J{g} : allB Stm noCells 0 Cel 0 ({d} ++ {gg}.ds) = true :=\n  allB_join Stm noCells 0 Cel ({d}) {gg}.ds 0 {acc} {acc} {okn} {gg}.ok {hn} (by omega)",
-                    g = g, d = dsx, gg = gd(g), acc = acc, okn = okn, hn = hn).unwrap();
-                dsx = format!("{} ++ {}.ds", dsx, gd(g)); acc += lens[g]; okn = format!("J{}", g); lensum.push(format!("{}.len", gd(g)));
+                let na = acc + lens[g];
+                writeln!(fl, "noncomputable def DS{g} : List (List Nat) := DS{p} ++ Grp{g}.ds\ntheorem Len{g} : DS{g}.length = {na} := by\n  show (DS{p} ++ Grp{g}.ds).length = {na}\n  rw [List.length_append, Len{p}, Grp{g}.len]\ntheorem J{g} : allB Stm noCells 0 Cel 0 DS{g} = true :=\n  allB_join Stm noCells 0 Cel DS{p} Grp{g}.ds 0 {acc} {acc} J{p} Grp{g}.ok Len{p} (by omega)\n",
+                    g = g, p = g - 1, acc = acc, na = na).unwrap();
+                acc = na;
             }
-            writeln!(fl, "\ntheorem allok : allB Stm noCells 0 Cel 0 ({d}) = true := {o}", d = dsx, o = okn).unwrap();
-            writeln!(fl, "theorem lenEq : ({d}).length = Cel.length := by simp [{l}, Cel.len]", d = dsx, l = lensum.join(", ")).unwrap();
+            let last = ng - 1;
+            writeln!(fl, "theorem allok : allB Stm noCells 0 Cel 0 DS{l} = true := J{l}", l = last).unwrap();
+            writeln!(fl, "theorem lenEq : DS{l}.length = Cel.length := Len{l}.trans Cel.len.symm", l = last).unwrap();
             writeln!(fl, "theorem rootEq : rootB Stm Cel = true := by decide +kernel").unwrap();
             writeln!(fl, "\ntheorem st (hp : Delta5.Plan.K5.Pins10) : Delta5.Plan.K5.StD 9 {m} [{e}] :=\n  st_of_fast (f := {f}) (by decide) (tabOK_five hp _) allok lenEq rootEq\n\nend {ns}\n\n#print axioms {ns}.st",
                 m = f - 1, e = ents_lean.join(", "), f = f, ns = ns).unwrap();
