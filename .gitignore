@@ -3,3 +3,5 @@
 *.olean
 *.ilean
 __pycache__/
+/rust/*/target/
+/LRSpectrumFull/Delta5/K6/Fast3/GenST5/

@@ -31,7 +31,8 @@ def groups():
     for f in sorted(glob.glob(os.path.join(ROOT, 'LRSpectrumFull', 'Delta5', 'Packed', 'Data', '*.lean'))):   # generated kernel-checked data modules: one group each
         b = os.path.basename(f)[:-5]; G['data-' + b.lower()] = [D5 + 'Packed.Data.' + b]
     G['k6'] = glob_mods('K6/*')
-    G['k6-fast3'] = glob_mods('K6/Bridge/*') + glob_mods('K6/Fast/*') + glob_mods('K6/Fast2/*') + glob_mods('K6/Fast3/*')   # base of the K6 P1 replay (walker, leaf lemmas); generated chunk modules go to K6/Fast3/Gen5 (not in git)
+    G['k6-fast3'] = glob_mods('K6/Bridge/*') + glob_mods('K6/Fast/*') + glob_mods('K6/Fast2/*') + [m for m in glob_mods('K6/Fast3/*') if not m.endswith(('.PQ', '.ST5Bridge'))]   # base of the K6 P1 replay (walker, leaf lemmas); generated chunk modules go to K6/Fast3/Gen5 (not in git)
+    G['st5-base'] = [D5 + 'K6.Fast3.ST5Bridge', D5 + 'K5.Data.PF16DischSt', D5 + 'K5.StFast.Glue', D5 + 'K5.StFast.Load']   # base of the St(5) line replay (replay-st5); generated modules go to K6/Fast3/GenST5 (not in git)
     G['k7-tiles'] = [D5 + 'K7.Tiles']
     G['n7-small'] = [m for m in glob_mods('N7/*') if not m.endswith(('.Main', '.LRC7')) and '.Acc2' not in m]
     G['n7-acc2'] = [m for m in glob_mods('N7/*') if '.Acc2' in m]      # work in progress in the development tree; may fail

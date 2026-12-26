@@ -44,6 +44,13 @@ modules listed below, the St(7) certificate, `LemmaU`, `St 6 L26`.
   module is compiled by one `lean` process (anonymous-memory gate 12 GB), and the axioms of the final theorem are collected (only `propext`,
   `Classical.choice`, `Quot.sound`). The walker sources are the group `k6-fast3` (`K6/Fast`, `Fast2`, `Fast3`, `Bridge`), compiled once per run.
   Inputs: `pieces` (explicit ids or `all`) or `start`/`count`. Per-piece ledger lines are merged by a final summary job. Results are only what a run produced.
+- `replay-st5`: kernel replay of St(5) table lines (the `tblL5` lines the K = 6 P2 leaves and the K = 5 pins use). Per line (or small group of lines): the
+  stored certificate-tree seed (`data/st5/seeds/L<i>`) or, if absent or listed in `regen`, a tree regenerated with the engine `rust/n6c9d`; `rust/n6gen`
+  expands it, `rust/st5gen` writes the Lean modules (one namespace `Delta5.K6.Fast3.ST5L<i>` per line, generated inside the job, not stored), every module
+  is compiled by one `lean` process (anonymous-memory gate 12 GB) and the axioms of `Delta5.K6.Fast3.stL_line<i>` are collected (only `propext`,
+  `Classical.choice`, `Quot.sound`). The base (`st5-base`: St loader, Glue, `K6.Fast3.PQ`, `ST5Bridge`, `pins10_proved` and the St(4) data modules) is compiled
+  once per run. Inputs: `lines` (indices, or `all`, `k6`, `k5`, `seeded`), `jobnodes`, `regen`. `data/st5/lines.tsv` lists the 491 lines (K6 P2 use and K5 use).
+  The St(4)/St(5) data modules under `K5/StFast/Data` differ from the development tree only in the prefix of the `.sfb` data paths (now `data/st5base/sfb`).
 
 ## AI disclosure
 

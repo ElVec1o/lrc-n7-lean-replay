@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-st5: kernel replay of St(5) table lines (K6 P2 / K5 pins): one matrix job per line (or per small group of lines).
+# Per line: the stored certificate-tree seed data/st5/seeds/L<i> (or, when absent or listed in `regen`, a tree regenerated with the engine rust/n6c9d: the Lean check is the
+# authority, the tree is untrusted) -> n6gen expands it -> st5gen writes the Lean modules (per-line namespace Delta5.K6.Fast3.ST5L<i>, not stored in git) -> every module
+# is compiled with ONE `lean` process (anonymous-memory gate: kill at 12 GB) -> axioms of Delta5.K6.Fast3.stL_line<i> (only propext, Classical.choice, Quot.sound;
+# sorryAx or anything else fails the job) -> one ledger line per table line.  The base (St(5) loader, Glue, PQ, ST5Bridge, pins10_proved and their closure, 120 modules)
+# is compiled once in job `base` and shared as an artifact.  Only Mathlib and its dependencies come from `lake exe cache get`.  Triggered ONLY by hand.
+# Inputs: lines = indices (comma separated) | all | k6 | k5 | seeded ; jobnodes = node budget per job (lines are packed in table order); regen = indices forced to regenerate.
+name: replay-st5
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: "table-line indices (tblL5, 0-based), comma separated; or all | k6 | k5 | seeded"
+        type: string
+        default: "483,491,557"
+      jobnodes:
+        description: "pack lines into one job until this many nodes (a larger line is a job of its own)"
+        type: string
+        default: "3000"
+      regen:
+        description: "indices that must be regenerated with the engine instead of using the stored seed (comma separated)"
+        type: string
+        default: "557"
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+      lines: ${{ steps.m.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          LINES: ${{ inputs.lines }}
+          JOBNODES: ${{ inputs.jobnodes }}
+        run: python3 scripts/ci/st5_plan.py "$LINES" "$JOBNODES" | tee -a "$GITHUB_OUTPUT"
+
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build st5gen, n6gen, n6c9d
+        run: |
+          cargo --version
+          for c in st5gen n6gen n6c9d; do (cd rust/$c && cargo build --release); done
+          ls -l rust/st5gen/target/release/st5gen rust/n6gen/target/release/n6gen rust/n6c9d/target/release/n6c9d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5tools
+          path: |
+            rust/st5gen/target/release/st5gen
+            rust/n6gen/target/release/n6gen
+            rust/n6c9d/target/release/n6c9d
+          retention-days: 7
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean, data paths are repository-relative
+        run: |
+          python3 scripts/ci/scan.py
+          scripts/ci/st5_paths.sh
+      - run: scripts/ci/setup.sh
+      - name: build the closure of st5-base (once)
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list st5-base | tee out/list-st5-base.txt | wc -l
+          scripts/ci/build.sh out/list-st5-base.txt st5-base
+      - name: axioms of the base modules
+        run: scripts/ci/axioms.sh st5-base
+      - name: pack the compiled base
+        run: tar czf out/st5-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/st5-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5base
+          path: out/st5-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/logs
+          overwrite: true
+
+  line:
+    needs: [plan, tools, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5tools
+          path: rust/tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5base
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          for c in st5gen n6gen n6c9d; do mkdir -p rust/$c/target/release; f=$(find rust/tools -name $c -type f | head -1); cp "$f" rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st5-base.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3 | head -30
+      - name: replay lines ${{ matrix.job }}
+        run: scripts/ci/st5_line.sh "${{ matrix.job }}" "${{ inputs.regen }}"
+      - name: artifact name
+        if: always()
+        id: nm
+        run: echo "n=$(echo '${{ matrix.job }}' | tr ':' '_' | cut -c1-80)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5line-${{ steps.nm.outputs.n }}
+          path: |
+            out/st5/*/ledger.tsv
+            out/st5/*/modules.tsv
+            out/st5/*/axfinal.txt
+            out/st5/*/generated.sha256
+            out/st5/*/n6gen.log
+            out/st5/*/engine.log
+            out/st5/*/*.log
+            out/st5/pair-*.txt
+          overwrite: true
+
+  summary:
+    needs: [plan, line]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: st5line-*
+          path: out/lines
+      - name: merge ledgers
+        run: |
+          python3 scripts/ci/st5_merge.py out/lines | tee out/st5-summary.txt
+          echo "planned lines: ${{ needs.plan.outputs.lines }}" | tee -a out/st5-summary.txt
+          { echo '```'; cat out/st5-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          test "$(( $(wc -l < out/st5-ledger.tsv) - 1 ))" = "${{ needs.plan.outputs.lines }}"
+          test "$(wc -l < out/st5-proved.txt)" = "${{ needs.plan.outputs.lines }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5-summary
+          path: |
+            out/st5-ledger.tsv
+            out/st5-proved.txt
+            out/st5-summary.txt
+          overwrite: true
