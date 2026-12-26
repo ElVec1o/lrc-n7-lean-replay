@@ -34,7 +34,7 @@ one_line() {   # one_line IDX : steps for one table line; every step `|| return 
   OUTD=out/st5/L$IDX; rm -rf "$OUTD"; mkdir -p "$OUTD/sfb" "$OUTD/b"
   PAT=$(awk -F'\t' -v i=$IDX '$1==i{print $2}' data/st5/lines.tsv); [ -n "$PAT" ] || { echo "line $IDX not in data/st5/lines.tsv"; return 1; }
   SD=data/st5/seeds/L$IDX; MODE=stored
-  if [ ! -f $SD/seed.bin ] || [[ "$REGEN" == *",$IDX,"* ]]; then
+  if [ ! -f $SD/seed.bin ] || [[ "$REGEN" == *",$IDX,"* || "$REGEN" == *",all,"* ]]; then
     MODE=regen; SD=$OUTD/tree; ok=0
     for try in $(seq 1 20); do
       rm -rf $SD; "$ENG" n=5 D=9 wins=$PAT "il=$M4;$S4" icl=1023 id=LS_5_${PAT//,/_} $OPT cert=1 tree=$SD thr=1 nb=3000000 > $OUTD/engine.log 2>&1
