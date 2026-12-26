@@ -1,0 +1,20 @@
+[package]
+name = "k6tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# hk6v: certificate generator of the K6 tiling (K6_P1P2); k6conv2: certificate stream -> Lean chunk modules.
+# Both are pure std, no dependencies.  Profile = `rustc -O` of the original builds (opt-level 2, no overflow checks).
+[[bin]]
+name = "hk6v"
+path = "src/hk6v.rs"
+
+[[bin]]
+name = "k6conv2"
+path = "src/k6conv2.rs"
+
+[profile.release]
+opt-level = 2
+overflow-checks = false
+debug = false

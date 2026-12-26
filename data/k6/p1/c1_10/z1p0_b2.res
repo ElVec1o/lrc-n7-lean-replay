@@ -1,0 +1,1 @@
+HK6MCHK ACCEPT-COMPLETE root z1=[1,3/2] z2=[10,11] c0=16 S=15832 U=4585 G=0 E=12 C=462 R=0 P=0 Q=0 X=0 F=9795 B=0 M=0 N=8087 V=2062 T=4720 Fsharp_only=3165 hash=b1fb060a6e31faa2 wall=4 piece=2/2,3/2 band=16,24

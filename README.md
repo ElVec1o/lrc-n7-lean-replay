@@ -39,6 +39,11 @@ modules listed below, the St(7) certificate, `LemmaU`, `St 6 L26`.
   do not go into git: list them in `assets.txt` (name, sha256, destination) and attach them to a pre-release `data-assets`
   of this repository (no Zenodo integration).
 - `clean-rebuild`: the six owed clean rebuilds (WorstTime, New/T2, New/TLB, New/A, New/C, K7/Tiles), one target at a time (`max-parallel: 1`).
+- `replay-k6-p1`: kernel replay of the K = 6 "P1" certificate pieces (224 one-line records in `data/k6/p1`, 60 kB in all). Per piece: `hk6v`
+  (`rust/k6`) regenerates the certificate stream, `k6conv2` converts it into Lean chunk modules (generated inside the job, not stored), every
+  module is compiled by one `lean` process (anonymous-memory gate 12 GB), and the axioms of the final theorem are collected (only `propext`,
+  `Classical.choice`, `Quot.sound`). The walker sources are the group `k6-fast3` (`K6/Fast`, `Fast2`, `Fast3`, `Bridge`), compiled once per run.
+  Inputs: `pieces` (explicit ids or `all`) or `start`/`count`. Per-piece ledger lines are merged by a final summary job. Results are only what a run produced.
 
 ## AI disclosure
 

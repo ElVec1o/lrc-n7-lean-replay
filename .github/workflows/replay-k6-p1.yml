@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-k6-p1: kernel replay of the K = 6 "P1" certificate pieces (224 pieces, z1 in [1,5), z2 in [8,16), z3 in [z2,32)), one matrix job per piece.
+# Pipeline per piece: the stored one-line .res record (data/k6/p1/<cell>/<id>.res) -> hk6v regenerates the certificate stream -> k6conv2 turns it into Lean
+# chunk modules (not stored in git) -> every generated module is compiled with ONE `lean` process (anonymous-memory gate: kill at 12 GB) -> the axioms of the
+# final theorem are collected (only propext, Classical.choice, Quot.sound allowed; sorryAx or anything else fails the job).
+# The Lean walker (Fast3), Frame, Leaves, Bridge sources are the base closure `k6-fast3`; it is compiled ONCE in job `base` and shared as an artifact.
+# Only Mathlib and its dependencies come from `lake exe cache get`.  Never a whole-tree `lake build`.  Triggered ONLY by hand (workflow_dispatch).
+# Inputs: `pieces` = explicit ids (cell/id, comma or blank separated) or `all`; if blank, `start` and `count` select a slice of data/k6/p1_pieces.txt.
+name: replay-k6-p1
+on:
+  workflow_dispatch:
+    inputs:
+      pieces:
+        description: "explicit piece ids (e.g. c1_8/z1p0_b0,c4_10/z1p1_b0), or all; blank = use start/count"
+        type: string
+        default: "c1_8/z1p0_b0,c4_10/z1p1_b0"
+      start:
+        description: "first index in data/k6/p1_pieces.txt (used when pieces is blank)"
+        type: string
+        default: "0"
+      count:
+        description: "number of pieces from start (used when pieces is blank)"
+        type: string
+        default: "20"
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      pieces: ${{ steps.m.outputs.pieces }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          PIECES: ${{ inputs.pieces }}
+          START: ${{ inputs.start }}
+          COUNT: ${{ inputs.count }}
+        run: python3 scripts/ci/k6_plan.py "$PIECES" "$START" "$COUNT" | tee -a "$GITHUB_OUTPUT"
+
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build hk6v and k6conv2
+        run: |
+          cargo --version
+          cd rust/k6 && cargo build --release
+          ls -l target/release/hk6v target/release/k6conv2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k6tools
+          path: |
+            rust/k6/target/release/hk6v
+            rust/k6/target/release/k6conv2
+          retention-days: 7
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: build the closure of k6-fast3 (once)
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list k6-fast3 | tee out/list-k6-fast3.txt | wc -l
+          scripts/ci/build.sh out/list-k6-fast3.txt k6-fast3
+      - name: axioms of the base modules
+        run: scripts/ci/axioms.sh k6-fast3
+      - name: pack the compiled base
+        run: tar czf out/k6-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/k6-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k6base
+          path: out/k6-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/logs
+          overwrite: true
+
+  piece:
+    needs: [plan, tools, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        piece: ${{ fromJSON(needs.plan.outputs.pieces) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k6tools
+          path: rust/k6/target/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: k6base
+          path: out/base
+      - name: unpack the compiled base
+        run: |
+          chmod +x rust/k6/target/release/hk6v rust/k6/target/release/k6conv2
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/k6-base.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3 | head -20
+      - name: replay ${{ matrix.piece }}
+        run: scripts/ci/k6_piece.sh "${{ matrix.piece }}"
+      - name: artifact name
+        if: always()
+        id: nm
+        run: echo "n=$(echo '${{ matrix.piece }}' | tr '/' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6p1-${{ steps.nm.outputs.n }}
+          path: |
+            out/k6/*/ledger.tsv
+            out/k6/*/modules.tsv
+            out/k6/*/summary.txt
+            out/k6/*/axfinal.txt
+            out/k6/*/generated.sha256
+            out/k6/*/*.err
+            out/k6/*/*.log
+          overwrite: true
+
+  summary:
+    needs: [plan, piece]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: k6p1-*
+          path: out/pieces
+      - name: merge ledgers
+        run: |
+          python3 scripts/ci/k6_merge.py out/pieces | tee out/k6-summary.txt
+          echo "planned pieces: ${{ needs.plan.outputs.n }}" | tee -a out/k6-summary.txt
+          { echo '```'; cat out/k6-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          test "$(( $(wc -l < out/k6-ledger.tsv) - 1 ))" = "${{ needs.plan.outputs.n }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6p1-summary
+          path: |
+            out/k6-ledger.tsv
+            out/k6-summary.txt
+          overwrite: true
