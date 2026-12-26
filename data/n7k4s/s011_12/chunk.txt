@@ -1,0 +1,1 @@
+N7CHUNK name=s011_12 pieces=5342 chunks=9 leaves=210906 tokens=8028754 maxtok=262144

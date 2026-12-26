@@ -1,0 +1,1 @@
+N7CHUNK name=s044_48 pieces=262 chunks=1 leaves=10413 tokens=375489 maxtok=131072

@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# n7-k4-regen: regenerate and kernel-check the 159 generated modules Delta5.N7K4S.F.kle3_* (45) and Delta5.N7K4S.FC.s*_* (114), the K <= 4 part of N_7 <= 2.
+# Nothing generated is stored in git.  Per job: build the Rust converters (rust/n7k4), regenerate the chunk files of its (slice, chunk range) items from the
+# hash-pinned certificates (k4regen/cert, SHA256SUMS), compare every ck file's sha256[0:12] with the ledger of the original run (k4regen/ledger_ck.tsv),
+# generate the Lean module (k4regen/gen_chunk.py; the regenerated sem_*.txt must equal the shipped file byte for byte), compile it with ONE lean process per chunk
+# (every .chk theorem is `decide +kernel`), keep only the olean (artifact k4-olean-<id>) and delete the generated .lean.  Result artifact k4-result-<id>: one row per chunk.
+# Job n7-final (input final=true, needs sel=all): builds the rest of the closure (base: the 115 modules of group n7-closing; then FS.* , FinalS, ClosingL22) on top of the
+# chunk oleans and prints the axioms of Delta5.N7K4.K4_final and Delta5.WrittenT.N7_of_hyps_L22.
+# Resume: re-run failed jobs only (artifacts of passed jobs stay).  Triggered ONLY by hand (workflow_dispatch).  Never a whole-tree `lake build`.
+name: n7-k4-regen
+on:
+  workflow_dispatch:
+    inputs:
+      sel:
+        description: "all, or items slice:lo-hi (comma separated), e.g. s064_96:0-0"
+        type: string
+        default: "s064_96:0-0"
+      budget:
+        description: "reference process-seconds per job (sum of ledger secs of the original run)"
+        type: string
+        default: "14000"
+      workers:
+        description: "parallel lean processes per job (4 vCPU, 16 GB runner)"
+        type: string
+        default: "4"
+      max_parallel:
+        description: "maximum concurrent chunk jobs"
+        type: string
+        default: "10"
+      final:
+        description: "also run base + n7-final (requires sel=all)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.sel }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          python3 scripts/ci/k4_plan.py "$SEL" "$BUDGET" | tee -a "$GITHUB_OUTPUT"
+          (cd k4regen/cert && sha256sum -c SHA256SUMS)
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+
+  chunks:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: chunks ${{ matrix.job.id }} (${{ matrix.job.items }})
+    steps:
+      - uses: actions/checkout@v4
+      - run: k4regen/setup_light.sh
+      - name: Rust converters
+        run: k4regen/build_rust.sh
+      - name: base modules (Core, Fast, CCore)
+        run: k4regen/base_build.sh
+      - name: regenerate and kernel-check
+        env:
+          WORKERS: ${{ inputs.workers }}
+        run: |
+          set -o pipefail
+          bash k4regen/run_items.sh "${{ matrix.job.items }}" 2>&1 | tee out/k4-run.log
+      - name: results
+        if: always()
+        run: |
+          mkdir -p out/k4
+          cat out/k4/rows/*.tsv > out/k4/rows_all.tsv 2>/dev/null || true
+          echo "rows: $(wc -l < out/k4/rows_all.tsv)  PASS $(grep -c '	PASS	' out/k4/rows_all.tsv)  FAIL $(grep -c '	FAIL	' out/k4/rows_all.tsv)"
+          awk -F'\t' '{s+=$6; if($7>m)m=$7} END{printf "chunk wall sum=%ds peak_rss=%dMB\n", s, m/1024}' out/k4/rows_all.tsv
+          (cd .lake/build/lib/lean && find LRSpectrumFull/Delta5/N7K4S/F LRSpectrumFull/Delta5/N7K4S/FC -name '*.olean' 2>/dev/null | tar -cf - -T - | zstd -T4 -3 -o "$GITHUB_WORKSPACE/out/k4/olean-${{ matrix.job.id }}.tar.zst") || true
+          ls -l out/k4/*.zst || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k4-result-${{ matrix.job.id }}
+          path: |
+            out/k4/rows_all.tsv
+            out/k4/logs
+            out/k4-run.log
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k4-olean-${{ matrix.job.id }}
+          path: out/k4/olean-${{ matrix.job.id }}.tar.zst
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
+
+  base:
+    if: ${{ inputs.final }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: build the 115 modules of group n7-closing
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list n7-closing | tee out/list-n7-closing.txt | wc -l
+          scripts/ci/build.sh out/list-n7-closing.txt n7-closing
+      - name: pack oleans
+        run: (cd .lake/build/lib/lean && tar -cf - LRSpectrumFull | zstd -T4 -3 -o "$GITHUB_WORKSPACE/out/k4-base-olean.tar.zst") && ls -l out/*.zst
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k4-base-olean
+          path: out/k4-base-olean.tar.zst
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k4-base-ledger
+          path: out/ledger-n7-closing.tsv
+          overwrite: true
+          if-no-files-found: ignore
+
+  n7-final:
+    if: ${{ inputs.final }}
+    needs: [chunks, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: k4-*olean*
+          path: out/dl
+      - name: unpack oleans
+        run: |
+          ls -l out/dl/*
+          for f in out/dl/*/*.tar.zst; do zstd -dc "$f" | tar -xf - -C .lake/build/lib/lean; done
+          # all 159 generated chunk modules must be there
+          awk -F'\t' '!/^#/{n=$1; s=n; sub(/_[0-9]+$/,"",s); d=(s=="kle3")?"F":"FC"; print "LRSpectrumFull/Delta5/N7K4S/" d "/" n ".olean"}' k4regen/ledger_ck.tsv > out/need-oleans.txt
+          wc -l < out/need-oleans.txt
+          (cd .lake/build/lib/lean && while read -r f; do test -s "$f" || { echo "MISSING $f"; exit 1; }; done) < out/need-oleans.txt
+      - name: build FS.*, FinalS, ClosingL22
+        run: |
+          python3 scripts/ci/plan.py list-minus n7-final n7-closing | tee out/list-n7-final.txt | wc -l
+          scripts/ci/build.sh out/list-n7-final.txt n7-final
+      - name: axioms (sweep of every constant of FinalS and ClosingL22)
+        run: scripts/ci/axioms.sh n7-final
+      - name: print axioms of the two statements
+        run: |
+          cat > out/Print.lean <<'EOF'
+          import LRSpectrumFull.Delta5.N7K4S.FinalS
+          import LRSpectrumFull.Delta5.Plan.All.Written.L22.ClosingL22
+          #print axioms Delta5.N7K4.K4_final
+          #print axioms Delta5.WrittenT.N7_of_hyps_L22
+          EOF
+          LEAN_PATH="$PWD/.lake/build/lib/lean:$(lake env printenv LEAN_PATH)" "$(lake env which lean)" -R . out/Print.lean | tee out/print-axioms.txt
+          grep -c "depends on axioms: \[propext, Classical.choice, Quot.sound\]" out/print-axioms.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k4-final
+          path: |
+            out/ledger-n7-final.tsv
+            out/axioms-n7-final.txt
+            out/print-axioms.txt
+            out/logs
+          overwrite: true

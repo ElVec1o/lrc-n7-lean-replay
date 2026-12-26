@@ -38,6 +38,8 @@ def groups():
     G['n7-acc2'] = [m for m in glob_mods('N7/*') if '.Acc2' in m]      # work in progress in the development tree; may fail
     G['n7-closing'] = [D5 + x for x in ['K6.Bridge.Zone', 'K6.Fast3.PQLeaf', 'K6.Fast3.PQTable', 'N7K4.FastEq', 'N7K4.FastSem', 'N7K4.Inst', 'N7K4.Load', 'N7K4.Load2', 'N7K4.Ss128_256', 'N7K4.Ss256_inf', 'N7K4.ck.s040_44_0000', 'N7K4.ck.s040_44_0001', 'N7K4.ck.s040_44_0002', 'N7K4.ck.s040_44_0003', 'N7K4.ck.s096_128_0000', 'N7K4.ck.s096_128_0001', 'N7K4S.Sem3', 'N7K4S.Sem4', 'Plan.All.Tiling.Common', 'Plan.All.Tiling.Final', 'Plan.All.Tiling.P1Cols0', 'Plan.All.Tiling.P1Cols1', 'Plan.All.Tiling.P1Cols2', 'Plan.All.Tiling.P1Cols3', 'Plan.All.Tiling.P2Cols', 'Plan.All.Written.AssemblyT', 'Plan.All.Written.Boxes', 'Plan.All.Written.Hyp', 'Plan.All.Written.L22.Align', 'Plan.All.Written.L22.Bridge', 'Plan.All.Written.L22.Cover', 'Plan.All.Written.Land', 'Plan.All.Written.LemmaU', 'Plan.All.Written.PU', 'Plan.All.Written.SlabU', 'Plan.All.Written.ULow', 'Plan.K6.Defs']]   # ClosingL22 closure minus the K4 chunk modules (N7K4S.F/FC/FS: generated, sources removed from the dev tree) and the two modules that import FinalS
     G['worst-time'] = glob_mods('WorstTime/*')
+    G['n7k4-chk'] = [D5 + 'N7K4.Core', D5 + 'N7K4.Fast', D5 + 'N7K4S.CCore']   # everything a generated chunk module imports (core Lean only); used by k4regen/base_build.sh
+    G['n7-final'] = [D5 + 'N7K4S.FinalS', D5 + 'Plan.All.Written.L22.ClosingL22']   # K4_final and N7_of_hyps_L22; the 159 generated chunk modules (N7K4S.F / N7K4S.FC) come from the n7-k4-regen workflow, not from sources
     return G
 
 def path(m):
@@ -63,10 +65,13 @@ def imports(m):
         else: break
     return [x for x in out if x.startswith('LRSpectrumFull')]
 
+GEN = ('.N7K4S.F.', '.N7K4S.FC.')   # generated chunk modules: no source in git; skipped by closure() (workflow n7-k4-regen provides their oleans)
+
 def closure(targets):
     order, state = [], {}
     def go(m):
         if state.get(m) == 2: return
+        if any(g in m for g in GEN): return
         if state.get(m) == 1: sys.exit('import cycle at ' + m)
         if not os.path.exists(path(m)): sys.exit('MISSING SOURCE: ' + m)
         state[m] = 1
@@ -79,6 +84,8 @@ def closure(targets):
 if __name__ == '__main__':
     G = groups(); cmd = sys.argv[1]
     if cmd == 'groups': print('\n'.join(G))
+    elif cmd == 'list-minus':   # list-minus GROUP BASE: modules of closure(GROUP) that are not in closure(BASE)
+        b = set(closure(G[sys.argv[3]])); print('\n'.join(m for m in closure(G[sys.argv[2]]) if m not in b))
     elif cmd == 'targets': print('\n'.join(G[sys.argv[2]]))
     elif cmd == 'list': print('\n'.join(closure(G[sys.argv[2]])))
     elif cmd == 'matrix':     # matrix SET -> JSON list of group names for a workflow (all | clean | replay | <group>)

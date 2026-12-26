@@ -1,0 +1,1 @@
+N7CHUNK name=s020_24 pieces=3140 chunks=5 leaves=124335 tokens=4784656 maxtok=262144

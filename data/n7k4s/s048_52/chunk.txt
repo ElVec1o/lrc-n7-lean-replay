@@ -1,0 +1,1 @@
+N7CHUNK name=s048_52 pieces=392 chunks=1 leaves=15786 tokens=532031 maxtok=524288
