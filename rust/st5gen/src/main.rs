@@ -82,7 +82,7 @@ fn main() {
             let mut fl = String::new();
             writeln!(fl, "import LRSpectrumFull.Delta5.K5.StFast.Glue").unwrap();
             for g in 0..ng { writeln!(fl, "import {}.{}_g{}", modp, name, g).unwrap(); }
-            writeln!(fl, "\nopen RiffordN6D9 RiffordN6D9.Ck Delta5.K5.StFast Delta5.Plan.K5\n\nnamespace {}\n", ns).unwrap();
+            writeln!(fl, "\nset_option maxRecDepth 100000\n\nopen RiffordN6D9 RiffordN6D9.Ck Delta5.K5.StFast Delta5.Plan.K5\n\nnamespace {}\n", ns).unwrap();
             let lens: Vec<usize> = (0..ng).map(|g| ((g + 1) * gsz).min(nsl) - g * gsz).collect();
             let gd = |g: usize| format!("Grp{}", g);
             let mut dsx = format!("{}.ds", gd(0)); let mut acc = lens[0]; let mut okn = format!("{}.ok", gd(0));
