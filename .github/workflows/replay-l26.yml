@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-l26: kernel replay of the certified tree St(6; {2..6} x 0) (statement hash 3724fe1738ec7688, 3,701,039 nodes, 60 pieces + seed).
+# The tree (data/l26/St6_2to6x0.tar.xz, 8.6 MB, sha256 tree digest pinned in data/l26/treehash.txt) is the only data in git.  Each matrix job unpacks it, regenerates the
+# chunk files of its segments with the Rust converter `wconv` (rust/wconv; from/to = chunk index range inside a piece), writes the Lean modules
+# (scripts/ci/l26_gen.py; nothing generated is stored), compiles each module with ONE `lean` process, and checks that every chunk theorem
+# (`ChunkCheck`, `decide +kernel`, reader `runChunkQ4` = the verified WLeafQ3C reader shared with P12345/F12356) prints only propext / Classical.choice / Quot.sound.
+# The summary job checks coverage: per piece the segments tile [0, chunks) exactly and every segment saw the planned chunk digest.
+# NOT covered by this workflow (not yet in Lean): the link from leaf regions to the statement St 6 L26 and the hole <-> chunk-start linkage.
+# Triggered ONLY by hand (workflow_dispatch).  Never a whole-tree `lake build`.  Input `jobs`: `all` or ids from data/l26/plan.json (j00, j01, ...).
+name: replay-l26
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "job ids (e.g. j00,j01) or all"
+        type: string
+        default: "j00"
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.jobs }}
+        run: python3 -I scripts/ci/l26_matrix.py "$SEL" | tee -a "$GITHUB_OUTPUT"
+
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build wconv
+        run: |
+          cargo --version
+          cd rust/wconv && cargo build --release
+          ls -l target/release/wconv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l26tools
+          path: rust/wconv/target/release/wconv
+          retention-days: 7
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: build the closure of the reader (WLeafQ3C, WLeafHdr, L26.Stmt), once
+        run: |
+          mkdir -p out
+          wc -l data/l26/base-modules.txt
+          scripts/ci/build.sh data/l26/base-modules.txt l26-base
+      - name: axioms printed by the base modules
+        run: |
+          python3 -I - <<'PY'
+          import re, glob
+          ok = {'propext', 'Classical.choice', 'Quot.sound'}; n = 0
+          for f in glob.glob('out/logs/*.log'):
+              for name, ax in re.findall(r"'([^']+)' depends on axioms: \[([^\]]*)\]", open(f).read()):
+                  n += 1; s = {a.strip() for a in ax.split(',') if a.strip()}
+                  assert s <= ok, (f, name, s)
+          assert n > 0, 'no axiom line printed'
+          print('base axiom lines', n, 'all standard')
+          PY
+      - name: pack the compiled base
+        run: tar czf out/l26-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/l26-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l26base
+          path: out/l26-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l26base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/logs
+          overwrite: true
+
+  replay:
+    needs: [plan, tools, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: l26tools
+          path: rust/wconv/target/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: l26base
+          path: out/base
+      - name: unpack the compiled base
+        run: |
+          chmod +x rust/wconv/target/release/wconv
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/L26
+      - name: replay ${{ matrix.job.id }}
+        env:
+          SEGS: ${{ matrix.job.segs }}
+        run: scripts/ci/l26_job.sh "${{ matrix.job.id }}" "$SEGS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l26-${{ matrix.job.id }}
+          path: |
+            out/l26/${{ matrix.job.id }}/segments.tsv
+            out/l26/${{ matrix.job.id }}/manifest.tsv
+            out/l26/${{ matrix.job.id }}/axcheck.tsv
+            out/l26/${{ matrix.job.id }}/ledger.tsv
+            out/l26/${{ matrix.job.id }}/build.log
+            out/l26/${{ matrix.job.id }}/conv-*.log
+          overwrite: true
+
+  summary:
+    needs: [plan, replay]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: l26-j*
+          path: out/arts
+      - name: merge ledgers and check coverage (only meaningful when the selection is `all`)
+        run: |
+          python3 -I scripts/ci/l26_merge.py out/arts data/l26/plan.json | tee out/l26-summary.txt || true
+          { echo '```'; cat out/l26-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "selected jobs: ${{ needs.plan.outputs.n }}"
+          grep -q '^RESULT PASS' out/l26-summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l26-summary
+          path: out/l26-summary.txt
+          overwrite: true

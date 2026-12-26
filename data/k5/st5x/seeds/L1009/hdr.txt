@@ -1,0 +1,44 @@
+N6CERT 1
+args n=5 D=9 wins=2:0,3:-2,5:-2 il=4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0;4,1:0;4,2:0;4,3:0;4,4:0;4,5:0;4,6:0 icl=1023 id=LS_5_2:0_3:-2_5:-2 score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0 cert=1 tree=/Users/vico/Documents/elvec1o/LRC/programme/private/INVENTION_2026_12/ROUND7/K5_1632/trees/LS_5_2:0_3:-2_5:-2 thr=1 nb=400000
+id LS_5_2:0_3:-2_5:-2
+mode phase
+n 5
+nv 8
+scale 9
+win 2 1 8
+win 3 -17 -10
+win 5 -17 -10
+root 0 9 0 0 0 0 0 0 0
+root 9 -9 0 0 0 0 0 0 0
+root 0 0 9 0 0 0 0 0 0
+root 9 0 -9 0 0 0 0 0 0
+root 0 0 0 9 0 0 0 0 0
+root 9 0 0 -9 0 0 0 0 0
+root 0 0 0 0 9 0 0 0 0
+root 9 0 0 0 -9 0 0 0 0
+root 0 0 0 0 0 9 0 0 0
+root 9 0 0 0 0 -9 0 0 0
+root 0 0 0 0 0 0 9 0 0
+root 9 0 0 0 0 0 -9 0 0
+root 0 0 0 0 0 0 0 9 0
+root 9 0 0 0 0 0 0 -9 0
+root 0 0 0 0 0 0 0 0 9
+root 9 0 0 0 0 0 0 0 -9
+root 0 9 -9 0 0 0 0 0 0
+root 0 0 9 -9 0 0 0 0 0
+root 0 0 0 9 -9 0 0 0 0
+root 0 9 0 0 0 -9 0 0 0
+root 0 0 9 0 0 0 -9 0 0
+root 0 0 0 9 0 0 0 -9 0
+root 0 0 0 0 9 0 0 0 -9
+list 0 4 1:0 2:0
+list 1 4 1:0 3:0
+list 2 4 2:0 3:0
+list 3 4 1:0 2:0 3:0
+list 4 4 1:0
+list 5 4 2:0
+list 6 4 3:0
+list 7 4 4:0
+list 8 4 5:0
+list 9 4 6:0
+icl 1023

@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-k5: kernel replay of the K = 5 part of N_7 = 2 (`HypK5` = `Plan.K5.AllSlabs5`, assembled as `K5.Final.All.hK5_of_lines`).
+# Stages (all certificates are regenerated INSIDE the jobs by the zone engine zf5 or by pfconv4; certificates are untrusted, Lean decides):
+#   base    : the hand-written and data-independent modules (BoxSplit, PFSkel, PF16Sk2/Gen, K5.Assembly closure), compiled once, shared as an artifact.
+#   gen     : per region (7 slabs [9,16], 4 z_4-boxes of [8,9], 178 tiles of [16,32], xa00/xa01): zf5 -> certificate -> `pkcut` plan (sub-boxes of at most MAXL leaves + top skeleton).
+#   box     : sub-box Lean modules (pkcut PKROOT) compiled with ONE lean process; jobs packed to at most `leaves` leaves (about 2.3 h per 1.0M leaves at 4.2 ms/node).
+#   pf      : the PF16 chunk groups (3,890) and supergroups (39), `sgper` supergroups per job (about 35 min per supergroup).
+#   assemble: unpack the oleans, compile tops, PF32 chain, PF16 pieces, glue and `Final.All`; axiom sweep.  Needs the oleans of ALL box and pf jobs (about 1 GB).
+#   ledger  : (optional, input st5run) checks that every St(5) line of `usedlines.tsv` has a PASS row in the replay-st5 summary of that run.
+# Only Mathlib and its dependencies come from `lake exe cache get`.  Never a whole-tree `lake build`.  Triggered ONLY by hand.
+name: replay-k5
+on:
+  workflow_dispatch:
+    inputs:
+      set:
+        description: "regions for the box stage: all | slabs | z4 | tiles | xa | comma list of region names (see data/k5/regions.tsv); the pf stage runs when `pf` is true"
+        type: string
+        default: "K5XA00,K5XA01"
+      leaves:
+        description: "leaves per box job (4.2 ms/node, 2 nodes/leaf: 1000000 is about 2.3 h; keep every job under 5 h)"
+        type: string
+        default: "1000000"
+      maxl:
+        description: "maximal leaves per sub-box module (pkcut PKPLAN)"
+        type: string
+        default: "60000"
+      pf:
+        description: "run the PF16 group/supergroup jobs (true/false)"
+        type: string
+        default: "false"
+      sgper:
+        description: "supergroups per pf job"
+        type: string
+        default: "3"
+      assemble:
+        description: "run the assemble job (needs ALL regions and pf true)"
+        type: string
+        default: "false"
+      st5run:
+        description: "run id of a finished replay-st5 run whose st5-summary artifact holds the St(5) ledger (empty: skip the ledger check)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      gen: ${{ steps.g.outputs.jobs }}
+      pf: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        run: python3 scripts/ci/k5_plan.py gen-matrix "${{ inputs.set }}" | tee -a "$GITHUB_OUTPUT"
+      - id: p
+        run: |
+          if [ "${{ inputs.pf }}" = true ]; then python3 scripts/ci/k5_plan.py pf-matrix "${{ inputs.sgper }}" 39 | tee -a "$GITHUB_OUTPUT"
+          else echo 'jobs=[]' >> "$GITHUB_OUTPUT"; fi
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: build the base closure (once)
+        run: |
+          mkdir -p out
+          python3 scripts/ci/k5_plan.py base-list | tee out/list-k5-base.txt | wc -l
+          scripts/ci/build.sh out/list-k5-base.txt k5-base
+      - name: axioms of the base modules
+        run: |
+          grep -E 'K5\.(Final\.BoxSplit|Data\.(PFSkel|PF16Sk2|PF16Gen))$' out/list-k5-base.txt > out/targets-k5-base.txt
+          scripts/ci/k5_axioms.sh out/targets-k5-base.txt k5-base
+      - run: tar czf out/k5-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/k5-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k5base
+          path: out/k5-base.tar.gz
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k5base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/logs
+          overwrite: true
+
+  gen:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.gen) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: generate certificates and plans (${{ matrix.job }})
+        env:
+          MAXL: ${{ inputs.maxl }}
+        run: scripts/ci/k5_gen_job.sh "${{ matrix.job }}"
+      - id: nm
+        if: always()
+        run: echo "n=$(echo '${{ matrix.job }}' | cut -c1-40 | tr ',' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gen-${{ steps.nm.outputs.n }}
+          path: |
+            out/k5gen/*/cert.zst
+            out/k5gen/*/plan_*.tsv
+            out/k5gen/*/*Top.lean
+            out/k5gen/*/ledger.tsv
+            out/k5gen/*/engine.log
+          retention-days: 3
+
+  plan2:
+    needs: gen
+    runs-on: ubuntu-24.04
+    outputs:
+      box: ${{ steps.b.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gen-*
+          path: out/gen
+      - id: b
+        run: python3 scripts/ci/k5_plan.py lean-matrix out/gen "${{ inputs.leaves }}" | tee -a "$GITHUB_OUTPUT"
+
+  box:
+    needs: [plan2, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan2.outputs.box) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k5base
+          path: out/base
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gen-*
+          path: out/gen
+      - name: unpack the compiled base
+        run: mkdir -p .lake/build/lib/lean && tar xzf out/base/k5-base.tar.gz -C .lake/build/lib/lean
+      - name: sub-boxes ${{ matrix.job }}
+        run: scripts/ci/k5_box_job.sh "${{ matrix.job }}" "j${{ strategy.job-index }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ol-box-${{ strategy.job-index }}
+          path: |
+            out/ol-*.tar.zst
+            out/ledger-box-*.tsv
+            out/pkconv-*.txt
+            out/gen-ledger-*.tsv
+            out/axioms-seen-*.txt
+            out/logs
+          retention-days: 3
+
+  pf:
+    needs: [plan, base]
+    if: ${{ inputs.pf == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.pf) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k5base
+          path: out/base
+      - run: mkdir -p .lake/build/lib/lean && tar xzf out/base/k5-base.tar.gz -C .lake/build/lib/lean
+      - name: supergroups ${{ matrix.job }}
+        run: scripts/ci/k5_pf_job.sh "${{ matrix.job }}" "p${{ strategy.job-index }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ol-pf-${{ strategy.job-index }}
+          path: |
+            out/ol-*.tar.zst
+            out/ledger-pf-*.tsv
+            out/pf16tab-*.sha256
+            out/logs
+          retention-days: 3
+
+  assemble:
+    needs: [plan, plan2, box, pf]
+    if: ${{ inputs.assemble == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k5base
+          path: out/base
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gen-*
+          path: out/gen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ol-*
+          path: out/ol
+      - run: mkdir -p .lake/build/lib/lean && tar xzf out/base/k5-base.tar.gz -C .lake/build/lib/lean
+      - name: assemble hK5
+        run: |
+          cat out/ol/ol-pf-*/pf16tab-*.sha256 > /dev/null
+          for f in out/ol/ol-pf-*/out/pf16tab-*.sha256 out/ol/ol-pf-*/pf16tab-*.sha256; do [ -f "$f" ] && cp "$f" out/; done
+          scripts/ci/k5_assemble.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k5-assemble
+          path: |
+            out/ledger-k5-assemble.tsv
+            out/axioms-k5-assemble.txt
+            out/final-axioms.txt
+            out/usedlines.tsv
+            out/logs
+          overwrite: true
+
+  ledger:
+    needs: assemble
+    if: ${{ inputs.st5run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch the replay-st5 summary of run ${{ inputs.st5run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ inputs.st5run }}" -n st5-summary -D out/st5
+      - name: every used St(5) line has a PASS row
+        run: python3 scripts/ci/k5_ledgercheck.py data/k5/usedlines.tsv out/st5/st5-ledger.tsv
