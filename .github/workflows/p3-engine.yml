@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# p3-engine: scenario-A TILE boxes of the P3 strip (z1 in [1,11/2), z2 in [16,320)), regenerated and checked by two independent exact checkers.
+# Per box (data/p3/tiles_A.txt: 1,399 boxes): engine hk6v | hk6vchk and engine hk6v | chk2 run in parallel; ACCEPT-COMPLETE, X = 0, equal hash and equal token counts are required.
+# Nothing is stored in git except the box list and the Rust sources (rust/p3).  Result rows (id, tokens, seconds, hash, X, ...) go to a small artifact per job.
+# Boxes are packed into jobs by estimated work; a job does not start a box it cannot finish in its budget (deferred ids are listed), so rerun = dispatch with `boxes`.
+# Inputs: jobs = test | all (ignored when `boxes` is given); boxes = explicit ids (comma separated) packed into jobs; target = packed weight per job in M tokens.
+name: p3-engine
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "test (3 small jobs of boxes already done locally) | all"
+        type: string
+        default: "test"
+      boxes:
+        description: "explicit box ids, comma separated (rerun of missing / deferred / failed boxes); overrides jobs"
+        type: string
+        default: ""
+      target:
+        description: "packed weight per job, M tokens (weight = plan estimate x class factor)"
+        type: string
+        default: "28"
+      budget:
+        description: "minutes after which a job stops starting boxes"
+        type: string
+        default: "270"
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          JOBS: ${{ inputs.jobs }}
+          BOXES: ${{ inputs.boxes }}
+          TARGET: ${{ inputs.target }}
+        run: python3 scripts/ci/p3_plan.py "$JOBS" "$BOXES" "$TARGET" | tee -a "$GITHUB_OUTPUT"
+
+  tile:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the engine and both checkers
+        run: |
+          cargo --version
+          (cd rust/p3 && cargo build --release 2>&1 | tail -3)
+          ls -l rust/p3/target/release/hk6v rust/p3/target/release/hk6vchk rust/p3/target/release/chk2
+      - name: job name
+        id: nm
+        run: |
+          J='${{ matrix.job }}'
+          echo "n=${J%%:*}" >> "$GITHUB_OUTPUT"
+      - name: run the boxes of ${{ steps.nm.outputs.n }}
+        timeout-minutes: 325
+        env:
+          BUDGET_MIN: ${{ inputs.budget }}
+        run: |
+          J='${{ matrix.job }}'
+          bash scripts/ci/p3_job.sh "${J%%:*}" "${J#*:}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3rows-${{ steps.nm.outputs.n }}
+          path: |
+            out/p3/*/rows.tsv
+            out/p3/*/deferred.txt
+            out/p3/*/ANOMALY
+            out/p3/*/env.txt
+            out/p3/*/summary.txt
+          overwrite: true
+          retention-days: 30

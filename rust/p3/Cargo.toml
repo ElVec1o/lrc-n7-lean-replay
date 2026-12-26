@@ -1,0 +1,28 @@
+[package]
+name = "p3tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# P3 strip tiler: hk6v (certificate generator), hk6vchk and chk2 (two independent exact checkers), p3ledger (exact tiling ledger).
+# Pure std, no dependencies.  Profile = `rustc -O` of the original builds (opt-level 2, no overflow checks).
+[[bin]]
+name = "hk6v"
+path = "src/hk6v.rs"
+
+[[bin]]
+name = "hk6vchk"
+path = "src/hk6vchk.rs"
+
+[[bin]]
+name = "chk2"
+path = "src/chk2.rs"
+
+[[bin]]
+name = "p3ledger"
+path = "src/p3ledger.rs"
+
+[profile.release]
+opt-level = 2
+overflow-checks = false
+debug = false
