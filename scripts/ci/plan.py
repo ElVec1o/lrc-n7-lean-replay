@@ -36,6 +36,7 @@ def groups():
     G['k7-tiles'] = [D5 + 'K7.Tiles']
     G['n7-small'] = [m for m in glob_mods('N7/*') if not m.endswith(('.Main', '.LRC7')) and '.Acc2' not in m]
     G['n7-acc2'] = [m for m in glob_mods('N7/*') if '.Acc2' in m]      # work in progress in the development tree; may fail
+    G['n7-closing'] = [D5 + x for x in ['K6.Bridge.Zone', 'K6.Fast3.PQLeaf', 'K6.Fast3.PQTable', 'N7K4.FastEq', 'N7K4.FastSem', 'N7K4.Inst', 'N7K4.Load', 'N7K4.Load2', 'N7K4.Ss128_256', 'N7K4.Ss256_inf', 'N7K4.ck.s040_44_0000', 'N7K4.ck.s040_44_0001', 'N7K4.ck.s040_44_0002', 'N7K4.ck.s040_44_0003', 'N7K4.ck.s096_128_0000', 'N7K4.ck.s096_128_0001', 'N7K4S.Sem3', 'N7K4S.Sem4', 'Plan.All.Tiling.Common', 'Plan.All.Tiling.Final', 'Plan.All.Tiling.P1Cols0', 'Plan.All.Tiling.P1Cols1', 'Plan.All.Tiling.P1Cols2', 'Plan.All.Tiling.P1Cols3', 'Plan.All.Tiling.P2Cols', 'Plan.All.Written.AssemblyT', 'Plan.All.Written.Boxes', 'Plan.All.Written.Hyp', 'Plan.All.Written.L22.Align', 'Plan.All.Written.L22.Bridge', 'Plan.All.Written.L22.Cover', 'Plan.All.Written.Land', 'Plan.All.Written.LemmaU', 'Plan.All.Written.PU', 'Plan.All.Written.SlabU', 'Plan.All.Written.ULow', 'Plan.K6.Defs']]   # ClosingL22 closure minus the K4 chunk modules (N7K4S.F/FC/FS: generated, sources removed from the dev tree) and the two modules that import FinalS
     G['worst-time'] = glob_mods('WorstTime/*')
     return G
 
