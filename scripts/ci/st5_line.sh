@@ -45,7 +45,7 @@ one_line() {   # one_line IDX : steps for one table line; every step `|| return 
   fi
   SEEDSHA=$(sha256sum $SD/seed.bin | cut -c1-16); echo "line $IDX pattern $PAT mode=$MODE seed_sha16=$SEEDSHA"
   "$N6GEN" $SD gen=$OUTD/b > $OUTD/n6gen.log 2>&1 || { cat $OUTD/n6gen.log; return 1; }
-  NODES=$(sed -n 's/.*leaves=\([0-9]*\).*/\1/p' $OUTD/n6gen.log | head -1); echo "bundle: $(tail -1 $OUTD/n6gen.log)"
+  NODES=$(sed -n 's/.* leaves=\([0-9]*\).*/\1/p' $OUTD/n6gen.log | head -1); echo "bundle: $(tail -1 $OUTD/n6gen.log)"
   rm -f $GEN/ST5L${IDX}_*.lean
   "$ST5GEN" line $OUTD/b/seed.bin $OUTD/b/gcells.bin $GEN $OUTD/sfb $OUTD/sfb $IDX $PAT $GSZ || return 1
   rm -rf $OUTD/b
@@ -84,7 +84,7 @@ for IDX in ${LIST//:/ }; do
   [ $rc = 0 ] && STATUS=PASS
   TW=$(( $(date +%s) - T0 ))
   printf 'line\tpattern\tnodes\tmode\tseed_sha16\tmodules\ttotal_wall_s\tlean_wall_s\tpeak_anon_gb\tpeak_hwm_gb\ttheorem\tstmt_sha16\taxioms\tstatus\n' > $OUTD/ledger.tsv
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$IDX" "$PAT" "$NODES" "$MODE" "$SEEDSHA" "$NM" "$TW" "$LW" "$(awk -v k=$PEAKA 'BEGIN{printf "%.2f", k/1024}')" "$(awk -v k=$PEAKH 'BEGIN{printf "%.2f", k/1024}')" "Delta5.K6.Fast3.stL_line$IDX" "$STMT" "$AXL" "$STATUS" >> $OUTD/ledger.tsv
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$IDX" "$PAT" "$NODES" "$MODE" "$SEEDSHA" "$NM" "$TW" "$LW" "$(awk -v k=$PEAKA 'BEGIN{printf "%.2f", k/1048576}')" "$(awk -v k=$PEAKH 'BEGIN{printf "%.2f", k/1048576}')" "Delta5.K6.Fast3.stL_line$IDX" "$STMT" "$AXL" "$STATUS" >> $OUTD/ledger.tsv
   sha256sum $GEN/ST5L${IDX}_*.lean > $OUTD/generated.sha256 2>/dev/null
   tail -1 $OUTD/ledger.tsv
   if [ "$STATUS" = PASS ]; then TOPS="$TOPS ST5L${IDX}_top"; else FAILS=$((FAILS+1)); fi
