@@ -6,6 +6,7 @@ SPEC="$1"; TAG="$2"; A=${SPEC%-*}; B=${SPEC#*-}
 (cd rust/k5/pfconv4 && cargo build --release -q)
 mkdir -p out/g16 out/tmp; zstd -q -d -c data/k5/pf16b.cert.zst > out/tmp/pf16b.cert
 MODE=chunks SKT=3000 NS=PF16 T=4000 G=8000 OUT=out/g16 rust/k5/pfconv4/target/release/pfconv4 data/k5/l5_cur.txt out/tmp/pf16b.cert data/k5/reg/tG_*.txt 2> out/pfconv4.err; tail -4 out/pfconv4.err
+MODE=tab NS=PF16 OUT=out/g16 rust/k5/pfconv4/target/release/pfconv4 data/k5/l5_cur.txt out/tmp/pf16b.cert data/k5/reg/tG_*.txt 2> out/pfconv4tab.err; tail -2 out/pfconv4tab.err   # MODE=chunks does not write PF16Tab/Der
 rm -f out/tmp/pf16b.cert
 D=LRSpectrumFull/Delta5/K5/Data; mkdir -p $D
 cp out/g16/PF16Tab.lean $D/; sha256sum $D/PF16Tab.lean > out/pf16tab-$TAG.sha256

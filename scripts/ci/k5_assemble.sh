@@ -16,6 +16,7 @@ D=LRSpectrumFull/Delta5/K5/Data
 (cd rust/k5/pfconv4 && cargo build --release -q); (cd rust/k5/pfconv5 && cargo build --release -q)
 zstd -q -d -c data/k5/pf16b.cert.zst > out/pf16b.cert; mkdir -p out/g16 out/g32
 MODE=chunks SKT=3000 NS=PF16 T=4000 G=8000 OUT=out/g16 rust/k5/pfconv4/target/release/pfconv4 data/k5/l5_cur.txt out/pf16b.cert data/k5/reg/tG_*.txt 2> out/pfconv4.err; tail -3 out/pfconv4.err
+MODE=tab NS=PF16 OUT=out/g16 rust/k5/pfconv4/target/release/pfconv4 data/k5/l5_cur.txt out/pf16b.cert data/k5/reg/tG_*.txt 2> out/pfconv4tab.err; tail -2 out/pfconv4tab.err   # MODE=chunks does not write PF16Tab/Der
 MODE=tab NS=PF32 OUT=out/g32 rust/k5/pfconv5/target/release/pfconv5 data/k5/l5_final2.txt data/k5/pf_c32.cert data/k5/reg/xa00.txt data/k5/reg/xa01.txt 2> out/pfconv5.err; tail -2 out/pfconv5.err
 cmp out/g16/pins.txt data/k5/pins16.txt; cmp out/g32/pins.txt data/k5/pins32.txt
 cp out/g16/PF16Tab.lean out/g16/PF16Der.lean out/g16/PF16Top.lean out/g16/PF16P*.lean $D/; cp out/g32/PF32Tab.lean out/g32/PF32Der.lean $D/

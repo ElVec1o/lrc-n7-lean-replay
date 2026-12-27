@@ -11,6 +11,7 @@ set_option Elab.async false
 namespace Delta5.K5.Final
 open Delta5.Plan.K5
 
+set_option maxHeartbeats 4000000 in
 def usedLines : List (List Entry) :=
   [[(1, 2), (2, 1), (3, 0), (4, -1), (5, 1)],
    [(2, -1), (3, -1), (4, -1), (5, 1)],
@@ -522,11 +523,11 @@ def usedLines : List (List Entry) :=
    [(3, 2), (4, 1), (5, 2)],
    [(4, -1), (5, 0), (6, -1)]]
 
-theorem pins16_of_lines (h : ∀ l ∈ usedLines, StD 9 4 l) : ∀ l ∈ PF16.pins, StD 9 4 l :=
-  pins_of_list PF16.pins usedLines h (by decide +kernel)
+theorem pins16_of_lines (h : ∀ l ∈ usedLines, StD 9 4 l) : ∀ l ∈ Delta5.Plan.K5.PF16.pins, StD 9 4 l :=
+  pins_of_list Delta5.Plan.K5.PF16.pins usedLines h (by decide +kernel)
 
-theorem pins32_of_lines (h : ∀ l ∈ usedLines, StD 9 4 l) : ∀ l ∈ PF32.pins, StD 9 4 l :=
-  pins_of_list PF32.pins usedLines h (by decide +kernel)
+theorem pins32_of_lines (h : ∀ l ∈ usedLines, StD 9 4 l) : ∀ l ∈ Delta5.Plan.K5.PF32.pins, StD 9 4 l :=
+  pins_of_list Delta5.Plan.K5.PF32.pins usedLines h (by decide +kernel)
 
 end Delta5.K5.Final
 

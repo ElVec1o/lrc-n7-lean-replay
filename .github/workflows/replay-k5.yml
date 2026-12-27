@@ -28,6 +28,10 @@ on:
         description: "run the PF16 group/supergroup jobs (true/false)"
         type: string
         default: "false"
+      pfn:
+        description: "number of supergroups the pf stage covers (39 = all; 1 = smoke test of supergroup 0)"
+        type: string
+        default: "39"
       sgper:
         description: "supergroups per pf job"
         type: string
@@ -56,7 +60,7 @@ jobs:
         run: python3 scripts/ci/k5_plan.py gen-matrix "${{ inputs.set }}" | tee -a "$GITHUB_OUTPUT"
       - id: p
         run: |
-          if [ "${{ inputs.pf }}" = true ]; then python3 scripts/ci/k5_plan.py pf-matrix "${{ inputs.sgper }}" 39 | tee -a "$GITHUB_OUTPUT"
+          if [ "${{ inputs.pf }}" = true ]; then python3 scripts/ci/k5_plan.py pf-matrix "${{ inputs.sgper }}" "${{ inputs.pfn }}" | tee -a "$GITHUB_OUTPUT"
           else echo 'jobs=[]' >> "$GITHUB_OUTPUT"; fi
 
   base:

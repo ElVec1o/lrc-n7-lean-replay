@@ -11,7 +11,7 @@ a box `cs` is covered when both halves `cs ++ [(i,j,p,q)]` (`z_i q <= p z_j`) an
 
 open CoveringAtInfinity
 
-/-- `Node` has no `DecidableEq` in `Plan/K5/PF.lean`; the PF16 assembly decides list equalities of nodes by `decide +kernel`. -/
+/- `Node` has no `DecidableEq` in `Plan/K5/PF.lean`; the PF16 assembly decides list equalities of nodes by `decide +kernel`. -/
 deriving instance DecidableEq for Delta5.Plan.K5.Node
 
 namespace Delta5.K5

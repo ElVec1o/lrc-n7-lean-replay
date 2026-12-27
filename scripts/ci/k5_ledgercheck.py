@@ -7,7 +7,7 @@ have = {}
 for f in sys.argv[2:]:
     for l in open(f):
         t = l.rstrip('\n').split('\t')
-        if len(t) >= 14 and t[0].isdigit() and t[-1] == 'PASS': have[(t[1], int(t[0]))] = t[12]
+        if len(t) >= 14 and t[0].isdigit() and t[13] == 'PASS': have[(t[1], int(t[0]))] = t[12]
 miss = [(p, i) for p, i in ((n[0], int(n[1])) for n in need) if (p, i) not in have]
 ax = sorted(set(have[(n[0], int(n[1]))] for n in need if (n[0], int(n[1])) in have))
 print('used lines %d, with PASS ledger row %d, missing %d; axiom sets %s' % (len(need), len(need) - len(miss), len(miss), ax))
