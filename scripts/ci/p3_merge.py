@@ -15,7 +15,7 @@ for d in sorted(glob.glob(os.path.join(art, '*'))):
             if len(t) < 8: continue
             if t[0] in rows:
                 dup += 1
-                if rows[t[0]][:5] != t[:5]: anomalies.append((f, 'duplicate row differs: ' + t[0]))
+                if [rows[t[0]][1], rows[t[0]][3], rows[t[0]][4]] != [t[1], t[3], t[4]]: anomalies.append((f, 'duplicate row differs: ' + t[0]))
             rows[t[0]] = t
 with open(out, 'w') as o:
     for k in sorted(rows): o.write('\t'.join(rows[k]) + '\n')

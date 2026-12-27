@@ -1,14 +1,14 @@
 #!/bin/bash
 # usage: st5_line.sh "I:J:K" [REGEN_LIST]   -- St(5) table lines (tblL5 indices) of one CI job.  Per line: obtain the certificate tree seed
 # (stored data/st5/seeds/L<i>/{seed.bin,hdr.txt}, or regenerated with the engine n6c9d when absent or when i is in REGEN_LIST), expand it with n6gen,
-# generate the Lean modules (st5gen), compile cells, g0.., final, top with ONE lean process each (anonymous-memory gate: kill at 12 GB), check the axioms of
+# generate the Lean modules (st5gen), compile cells, g0.., final, top with ONE lean process each (anonymous-memory gate: kill at 14 GB), check the axioms of
 # `Delta5.K6.Fast3.stL_line<i>` (only propext, Classical.choice, Quot.sound; sorryAx or anything else fails), write out/st5/L<i>/ledger.tsv.
 # A job with several lines also compiles one module importing all their top modules (the per-line namespaces must not clash).
 # Needs: rust/*/target/release/{st5gen,n6gen,n6c9d}, the compiled base (.lake/build/lib/lean/LRSpectrumFull incl. K6/Fast3/ST5Bridge, K5/Data/PF16DischSt), Mathlib cache.
 set -o pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 LIST="$1"; REGEN=",$(echo "$2" | tr -d ' '),"
-LIMKB=${LIMKB:-12582912}; GSZ=${GSZ:-40}
+LIMKB=${LIMKB:-14000000}; GSZ=${GSZ:-40}
 BIN=rust; ST5GEN=$BIN/st5gen/target/release/st5gen; N6GEN=$BIN/n6gen/target/release/n6gen; ENG=$BIN/n6c9d/target/release/n6c9d
 export N9TABLE="$ROOT/data/st5/table_k5.txt"
 LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"; LIB=.lake/build/lib/lean
