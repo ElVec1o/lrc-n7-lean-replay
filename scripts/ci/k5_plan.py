@@ -69,7 +69,7 @@ def pf_matrix(per, nsg):
 
 def base_list():
     import plan
-    t = [D5 + 'K5.Final.BoxSplit', D5 + 'K5.Data.PFSkel', D5 + 'K5.Data.PF16Sk2', D5 + 'K5.Data.PF16Gen']
+    t = [D5 + 'K5.Final.BoxSplit', D5 + 'K5.Data.PFSkel', D5 + 'K5.Data.PF16Sk2', D5 + 'K5.Data.PF16Gen'] + [D5 + 'K5.' + n for n in ['CLeaf', 'Assembly', 'PFSound', 'PFSound2', 'PFSound3', 'PFSound4', 'PFTable']]   # CLeaf: imported by every Packed.Data box module (smoke run 52112971512 failed without it)
     print('\n'.join(plan.closure(t)))
 
 def assemble_targets():
