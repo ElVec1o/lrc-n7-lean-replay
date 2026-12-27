@@ -48,6 +48,10 @@ on:
         description: "also run job static (generated static data of the plan)"
         type: string
         default: "no"
+      base_run:
+        description: "run id of an earlier replay-p3 run whose artifact p3base is reused (job base is then skipped); blank = build the base"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: write
@@ -89,6 +93,7 @@ jobs:
           retention-days: 7
 
   base:
+    if: ${{ inputs.base_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -156,6 +161,7 @@ jobs:
 
   tile:
     needs: [plan, tools, base]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     strategy:
@@ -180,10 +186,12 @@ jobs:
         with:
           name: p3base
           path: out/base
+          run-id: ${{ inputs.base_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: unpack tools and base
         run: |
           find bin -type f
-          cp -r bin/rust/. rust/
+          cp -r bin/. rust/
           chmod +x rust/k6/target/release/* rust/p3/target/release/*
           ls -l rust/k6/target/release rust/p3/target/release
           mkdir -p .lake/build/lib/lean && tar xzf out/base/p3-base.tar.gz -C .lake/build/lib/lean
