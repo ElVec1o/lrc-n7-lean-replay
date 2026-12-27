@@ -7,7 +7,7 @@ The statement of the bridge carries the PLAN numerals; the generated theorem `fi
 unifies them, so any disagreement is a compile error (not a silent mismatch).  Python glue: one text file."""
 import sys, os
 i, root, n1, n2, n3, n4 = sys.argv[1:7]
-out = sys.argv[7] if len(sys.argv) > 7 else '/Users/vico/Documents/elvec1o/LRC/programme/lean-mathlib/LRSpectrumFull/Delta5/N7/P3/Br'
+out = sys.argv[7] if len(sys.argv) > 7 else 'LRSpectrumFull/Delta5/N7/P3/Br'
 for v in (n1, n2, n3, n4, root):
     assert v.isdigit(), v
 pfx = 'P3T_' + i

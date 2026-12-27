@@ -1,5 +1,5 @@
 N6CERT 1
-args n=5 D=9 wins=3:1,5:-1,8:-1 il=4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0;4,1:0;4,2:0;4,3:0;4,4:0;4,5:0;4,6:0 icl=1023 id=LS_5_3:1_5:-1_8:-1 score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0 cert=1 tree=/Users/vico/Documents/elvec1o/LRC/programme/private/INVENTION_2026_12/ROUND7/K5_1632/trees/LS_5_3:1_5:-1_8:-1 thr=1 nb=400000
+args n=5 D=9 wins=3:1,5:-1,8:-1 il=4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0;4,1:0;4,2:0;4,3:0;4,4:0;4,5:0;4,6:0 icl=1023 id=LS_5_3:1_5:-1_8:-1 score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0 cert=1 tree=ROUND7/K5_1632/trees/LS_5_3:1_5:-1_8:-1 thr=1 nb=400000
 id LS_5_3:1_5:-1_8:-1
 mode phase
 n 5
