@@ -10,3 +10,8 @@ __pycache__/
 /data/n7k4s/*/mats.txt
 /LRSpectrumFull/Delta5/N7K4S/F/
 /LRSpectrumFull/Delta5/N7K4S/FC/
+
+# replay-p3: generated Lean (never in git)
+/LRSpectrumFull/Delta5/N7/P3/Data/
+/LRSpectrumFull/Delta5/N7/P3/Br/
+/LRSpectrumFull/Delta5/K6/Fast3/Gen8/

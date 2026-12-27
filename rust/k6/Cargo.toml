@@ -14,6 +14,10 @@ path = "src/hk6v.rs"
 name = "k6conv2"
 path = "src/k6conv2.rs"
 
+[[bin]]
+name = "k6conv6"
+path = "src/k6conv6.rs"
+
 [profile.release]
 opt-level = 2
 overflow-checks = false

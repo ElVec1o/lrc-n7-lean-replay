@@ -24,7 +24,7 @@ from fractions import Fraction as F
 sys.setrecursionlimit(20000)
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
-LEANROOT = '/Users/vico/Documents/elvec1o/LRC/programme/lean-mathlib/LRSpectrumFull/Delta5/N7/P3'
+LEANROOT = os.path.join(ROOT, 'LRSpectrumFull/Delta5/N7/P3')
 SC = 2 ** 100
 LIST_TABLE = {   # must equal the theorems tbl_* of N7/P3/Defs.lean
  'L26': [(2,0),(3,0),(4,0),(5,0),(6,0)],
@@ -207,9 +207,9 @@ def rect_s(r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--plan', default=ROOT + '/P3_TILER/plans/A_pr3.plan')
+    ap.add_argument('--plan', default=ROOT + '/data/p3/A_pr3.plan')
     ap.add_argument('--lean', default=LEANROOT)
-    ap.add_argument('--out', default=HERE + '/../out')
+    ap.add_argument('--out', default=ROOT + '/out/p3gen')
     ap.add_argument('--splits', default=None)
     ap.add_argument('--budget', type=int, default=7500)
     ap.add_argument('--dry', action='store_true')
