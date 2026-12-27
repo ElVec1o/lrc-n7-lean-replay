@@ -41,9 +41,9 @@ on:
         type: string
         default: "false"
       maxpar:
-        description: "concurrent jobs per matrix stage (the account runs at most 20 jobs at once across all workflows)"
+        description: "concurrent jobs per matrix stage (account limit 20 hosted jobs across all repos; LRC cap 18, default 6, see scripts/ci/CI_CAP.md)"
         type: string
-        default: "20"
+        default: "6"
       st5run:
         description: "run id of a finished replay-st5 run whose st5-summary artifact holds the St(5) ledger (empty: skip the ledger check)"
         type: string

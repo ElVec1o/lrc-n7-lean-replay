@@ -112,6 +112,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         part: ${{ fromJSON(inputs.parts) }}
     steps:
@@ -179,7 +180,13 @@ jobs:
           name: st5gen-gen
           path: out/gensrc
       - name: gather
-        run: mkdir -p out/split && cp $(find out/partsrc out/gensrc -name '*.tgz') out/split/ && ls -l out/split
+        run: |
+          mkdir -p out/split
+          for f in $(find out/partsrc out/gensrc -name '*.tgz'); do
+            b=out/split/$(basename "$f")
+            if [ -e "$b" ]; then cmp "$f" "$b" || { echo "conflicting copies of $(basename "$f")"; exit 1; }; else cp "$f" "$b"; fi
+          done
+          ls -l out/split
       - name: final, top, axioms of line ${{ inputs.line }}
         run: STAGE=final scripts/ci/st5_line.sh "${{ inputs.line }}" ""
       - uses: actions/upload-artifact@v4

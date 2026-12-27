@@ -26,7 +26,7 @@ on:
       max_parallel:
         description: "maximum concurrent chunk jobs"
         type: string
-        default: "10"
+        default: "6"
       from_run:
         description: "id of an earlier run of this workflow whose chunk/base olean artifacts are reused: chunks and base are skipped, only n7-final runs (needs final=true)"
         type: string

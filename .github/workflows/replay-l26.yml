@@ -21,7 +21,7 @@ on:
         type: string
         default: "3"
       maxpar:
-        description: "concurrent cluster jobs (the account runs at most 20 jobs at once across all workflows)"
+        description: "concurrent cluster jobs (account limit 20 hosted jobs across all repos; LRC cap 18, default 6, see scripts/ci/CI_CAP.md)"
         type: string
         default: "6"
 permissions:

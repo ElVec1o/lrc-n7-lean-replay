@@ -98,7 +98,15 @@ def finish_gen(t, rc, wall):
         if k not in s: anomaly(3, 'guard "%s" failed, tile %s: %s' % (k, t.id, s[:400]))
     m = re.search(r'nodes_total (\d+)', s)
     if not m or int(m.group(1)) != ref[t.id][0]: anomaly(3, 'node count %s != CI row %d, tile %s' % (m and m.group(1), ref[t.id][0], t.id))
-    chk = open(os.path.join(t.dir, 'chk.a')).read()
+    # the checker runs behind a process substitution that `wait` does not cover: its single result line may land after the generator finished
+    # (CI runs 52144583718 R005/R004 read an empty chk.a).  Poll for a complete line (ends with newline), up to 40 minutes.
+    cf = os.path.join(t.dir, 'chk.a'); dl = time.time() + 2400
+    while time.time() < dl:
+        try:
+            if open(cf).read().endswith('\n'): break
+        except OSError: pass
+        time.sleep(5)
+    chk = open(cf).read()
     h = re.search(r'hash=(\S+)', chk)
     if 'ACCEPT-COMPLETE' not in chk or not re.search(r'\bX=0\b', chk) or not h or h.group(1) != ref[t.id][1]: anomaly(3, 'checker line / hash mismatch tile %s: %s (CI hash %s)' % (t.id, chk[:300], ref[t.id][1]))
     t.root = re.search(r'^root_chunk (\d+) ', s, re.M).group(1); t.chkline = chk.strip().splitlines()[-1]
