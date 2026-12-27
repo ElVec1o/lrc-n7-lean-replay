@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-st5-split: ONE huge St(5) table line (single module chain longer than the 355 min job limit, e.g. line 538 with 249k nodes) over several jobs.
+# gen: regenerate the tree once (the engine is not byte-deterministic, so the parts must share ONE seed), expand, write the Lean modules, ship them as an artifact;
+# part k of N: compile cells + a contiguous block of group modules, ship the oleans; final: unpack all oleans, compile final + top, check the axioms of stL_line<i>.
+# Same checks as replay-st5 (anon-memory gate, forbidden words, axioms).  Triggered ONLY by hand.
+name: replay-st5-split
+on:
+  workflow_dispatch:
+    inputs:
+      line:
+        description: "one table-line index"
+        type: string
+        default: "538"
+      parts:
+        description: "number of part jobs (list of indices 0..parts-1)"
+        type: string
+        default: "[0,1,2,3]"
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build st5gen, n6gen, n6c9d
+        run: |
+          cargo --version
+          for c in st5gen n6gen n6c9d; do (cd rust/$c && cargo build --release); done
+          ls -l rust/st5gen/target/release/st5gen rust/n6gen/target/release/n6gen rust/n6c9d/target/release/n6c9d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5tools
+          path: |
+            rust/st5gen/target/release/st5gen
+            rust/n6gen/target/release/n6gen
+            rust/n6c9d/target/release/n6c9d
+          retention-days: 7
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean, data paths are repository-relative
+        run: |
+          python3 scripts/ci/scan.py
+          scripts/ci/st5_paths.sh
+      - run: scripts/ci/setup.sh
+      - name: build the closure of st5-base (once)
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list st5-base | tee out/list-st5-base.txt | wc -l
+          scripts/ci/build.sh out/list-st5-base.txt st5-base
+      - name: axioms of the base modules
+        run: scripts/ci/axioms.sh st5-base
+      - name: pack the compiled base
+        run: tar czf out/st5-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/st5-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5base
+          path: out/st5-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/logs
+          overwrite: true
+
+  gen:
+    needs: [tools, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5tools
+          path: rust/tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5base
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          for c in st5gen n6gen n6c9d; do mkdir -p rust/$c/target/release; f=$(find rust/tools -name $c -type f | head -1); cp "$f" rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st5-base.tar.gz -C .lake/build/lib/lean
+      - name: generate line ${{ inputs.line }}
+        run: STAGE=gen scripts/ci/st5_line.sh "${{ inputs.line }}" "${{ inputs.line }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5gen-gen
+          path: |
+            out/split/*.tgz
+            out/st5/*/ledger.tsv
+            out/st5/*/modules.tsv
+            out/st5/*/axfinal.txt
+            out/st5/*/generated.sha256
+            out/st5/*/n6gen.log
+            out/st5/*/engine.log
+          overwrite: true
+
+  part:
+    needs: [tools, base, gen]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5tools
+          path: rust/tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5base
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          for c in st5gen n6gen n6c9d; do mkdir -p rust/$c/target/release; f=$(find rust/tools -name $c -type f | head -1); cp "$f" rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st5-base.tar.gz -C .lake/build/lib/lean
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5gen-gen
+          path: out/gensrc
+      - name: unpack the generated modules
+        run: mkdir -p out/split && cp out/gensrc/split/gen-*.tgz out/split/ || cp $(find out/gensrc -name 'gen-*.tgz') out/split/
+      - name: compile part ${{ matrix.part }} of ${{ strategy.job-total }}
+        run: STAGE=part PART=${{ matrix.part }} NPARTS=${{ strategy.job-total }} scripts/ci/st5_line.sh "${{ inputs.line }}" ""
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5part-${{ matrix.part }}
+          path: |
+            out/split/*.tgz
+            out/st5/*/ledger.tsv
+            out/st5/*/modules.tsv
+            out/st5/*/axfinal.txt
+            out/st5/*/generated.sha256
+            out/st5/*/n6gen.log
+            out/st5/*/engine.log
+          overwrite: true
+
+  final:
+    needs: [tools, base, gen, part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5tools
+          path: rust/tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5base
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          for c in st5gen n6gen n6c9d; do mkdir -p rust/$c/target/release; f=$(find rust/tools -name $c -type f | head -1); cp "$f" rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st5-base.tar.gz -C .lake/build/lib/lean
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: st5part-*
+          path: out/partsrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5gen-gen
+          path: out/gensrc
+      - name: gather
+        run: mkdir -p out/split && cp $(find out/partsrc out/gensrc -name '*.tgz') out/split/ && ls -l out/split
+      - name: final, top, axioms of line ${{ inputs.line }}
+        run: STAGE=final scripts/ci/st5_line.sh "${{ inputs.line }}" ""
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5line-${{ inputs.line }}-final
+          path: |
+            out/split/*.tgz
+            out/st5/*/ledger.tsv
+            out/st5/*/modules.tsv
+            out/st5/*/axfinal.txt
+            out/st5/*/generated.sha256
+            out/st5/*/n6gen.log
+            out/st5/*/engine.log
+          overwrite: true

@@ -15,6 +15,7 @@ LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"; LIB=.lake/bu
 GEN=LRSpectrumFull/Delta5/K6/Fast3/GenST5; mkdir -p "$GEN" "$LIB/$GEN" out/st5
 M4="4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0"; S4="4,1:0;4,2:0;4,3:0;4,4:0;4,5:0;4,6:0"
 OPT="score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0"
+STAGE=${STAGE:-all}; PART=${PART:-0}; NPARTS=${NPARTS:-1}   # STAGE: all | gen | part | final (split of one huge line over several jobs; gen/part/final exchange files through out/split)
 FAILS=0; TOPS=""
 compile() {   # compile MODULE-NAME (file in $GEN) ; sets WALL, PA, PH ; returns 0/1
   local m=$1 rel=$GEN/$1 S0=$(date +%s) pa=0 ph=0 a h pid
@@ -33,24 +34,39 @@ one_line() {   # one_line IDX : steps for one table line; every step `|| return 
   local IDX=$1 SD ok try PAT TH g ng mods m
   OUTD=out/st5/L$IDX; rm -rf "$OUTD"; mkdir -p "$OUTD/sfb" "$OUTD/b"
   PAT=$(awk -F'\t' -v i=$IDX '$1==i{print $2}' data/st5/lines.tsv); [ -n "$PAT" ] || { echo "line $IDX not in data/st5/lines.tsv"; return 1; }
-  SD=data/st5/seeds/L$IDX; MODE=stored
-  if [ ! -f $SD/seed.bin ] || [[ "$REGEN" == *",$IDX,"* || "$REGEN" == *",all,"* ]]; then
-    MODE=regen; SD=$OUTD/tree; ok=0
-    for try in $(seq 1 20); do
-      rm -rf $SD; "$ENG" n=5 D=9 wins=$PAT "il=$M4;$S4" icl=1023 id=LS_5_${PAT//,/_} $OPT cert=1 tree=$SD thr=1 nb=3000000 > $OUTD/engine.log 2>&1
-      grep -q COMPLETE $OUTD/engine.log && [ -f $SD/seed.bin ] && { ok=1; break; }; sleep 5
-    done
-    [ $ok = 1 ] || { echo "ENGINE FAILED for line $IDX"; return 1; }
-    grep COMPLETE $OUTD/engine.log | head -1
+  if [ "$STAGE" = part ] || [ "$STAGE" = final ]; then
+    tar xzf out/split/gen-$IDX.tgz -C . || return 1; SEEDSHA=$(cat $OUTD/seedsha.txt); NODES=$(cat $OUTD/nodes.txt); MODE=regen
+  else
+    SD=data/st5/seeds/L$IDX; MODE=stored
+    if [ ! -f $SD/seed.bin ] || [[ "$REGEN" == *",$IDX,"* || "$REGEN" == *",all,"* ]]; then
+      MODE=regen; SD=$OUTD/tree; ok=0
+      for try in $(seq 1 20); do
+        rm -rf $SD; "$ENG" n=5 D=9 wins=$PAT "il=$M4;$S4" icl=1023 id=LS_5_${PAT//,/_} $OPT cert=1 tree=$SD thr=1 nb=3000000 > $OUTD/engine.log 2>&1
+        grep -q COMPLETE $OUTD/engine.log && [ -f $SD/seed.bin ] && { ok=1; break; }; sleep 5
+      done
+      [ $ok = 1 ] || { echo "ENGINE FAILED for line $IDX"; return 1; }
+      grep COMPLETE $OUTD/engine.log | head -1
+    fi
+    SEEDSHA=$(sha256sum $SD/seed.bin | cut -c1-16); echo "line $IDX pattern $PAT mode=$MODE seed_sha16=$SEEDSHA"
+    "$N6GEN" $SD gen=$OUTD/b > $OUTD/n6gen.log 2>&1 || { cat $OUTD/n6gen.log; return 1; }
+    NODES=$(sed -n 's/.* leaves=\([0-9]*\).*/\1/p' $OUTD/n6gen.log | head -1); echo "bundle: $(tail -1 $OUTD/n6gen.log)"
+    rm -f $GEN/ST5L${IDX}_*.lean
+    "$ST5GEN" line $OUTD/b/seed.bin $OUTD/b/gcells.bin $GEN $OUTD/sfb $OUTD/sfb $IDX $PAT $GSZ || return 1
+    rm -rf $OUTD/b
+    if grep -l -w -E 'sorry|native_decide|axiom|ofReduceBool|implemented_by|extern|unsafe|partial|opaque|skipKernelTC' $GEN/ST5L${IDX}_*.lean; then echo "FORBIDDEN WORD in generated module"; return 1; fi
   fi
-  SEEDSHA=$(sha256sum $SD/seed.bin | cut -c1-16); echo "line $IDX pattern $PAT mode=$MODE seed_sha16=$SEEDSHA"
-  "$N6GEN" $SD gen=$OUTD/b > $OUTD/n6gen.log 2>&1 || { cat $OUTD/n6gen.log; return 1; }
-  NODES=$(sed -n 's/.* leaves=\([0-9]*\).*/\1/p' $OUTD/n6gen.log | head -1); echo "bundle: $(tail -1 $OUTD/n6gen.log)"
-  rm -f $GEN/ST5L${IDX}_*.lean
-  "$ST5GEN" line $OUTD/b/seed.bin $OUTD/b/gcells.bin $GEN $OUTD/sfb $OUTD/sfb $IDX $PAT $GSZ || return 1
-  rm -rf $OUTD/b
-  if grep -l -w -E 'sorry|native_decide|axiom|ofReduceBool|implemented_by|extern|unsafe|partial|opaque|skipKernelTC' $GEN/ST5L${IDX}_*.lean; then echo "FORBIDDEN WORD in generated module"; return 1; fi
+  if [ "$STAGE" = gen ]; then
+    echo $SEEDSHA > $OUTD/seedsha.txt; echo $NODES > $OUTD/nodes.txt; mkdir -p out/split
+    tar czf out/split/gen-$IDX.tgz $GEN/ST5L${IDX}_*.lean $OUTD/seedsha.txt $OUTD/nodes.txt $OUTD/n6gen.log $OUTD/engine.log || return 1
+    ls -l out/split/gen-$IDX.tgz; return 0
+  fi
   mods="ST5L${IDX}_cells"; ng=$(ls $GEN/ST5L${IDX}_g*.lean | wc -l); for g in $(seq 0 $((ng-1))); do mods="$mods ST5L${IDX}_g$g"; done; mods="$mods ST5L${IDX}_final ST5L${IDX}_top"
+  if [ "$STAGE" = part ]; then   # contiguous block of groups; part 0 also compiles the cells module (every part needs it as an import, but only part 0 ships it)
+    lo=$((PART*ng/NPARTS)); hi=$(((PART+1)*ng/NPARTS)); mods="ST5L${IDX}_cells"; for g in $(seq $lo $((hi-1))); do mods="$mods ST5L${IDX}_g$g"; done
+  elif [ "$STAGE" = final ]; then
+    mkdir -p "$LIB"; for t in out/split/parts-$IDX-*.tgz; do tar xzf $t -C . || return 1; done
+    mods="ST5L${IDX}_final ST5L${IDX}_top"
+  fi
   : > $OUTD/modules.tsv
   for m in $mods; do
     compile $m || return 1
@@ -58,6 +74,10 @@ one_line() {   # one_line IDX : steps for one table line; every step `|| return 
     printf '%s\t%s\t%s\t%s\t%s\n' "$m" "$(sha256sum $GEN/$m.lean | cut -d' ' -f1)" "$WALL" "$((PA/1024))" "$((PH/1024))" >> $OUTD/modules.tsv
     echo "ok $m wall=${WALL}s anon=$((PA/1024))MB"
   done
+  if [ "$STAGE" = part ]; then
+    mkdir -p out/split; L2=$( { for m in $mods; do [ $m = ST5L${IDX}_cells ] && [ $PART != 0 ] && continue; ls $LIB/$GEN/$m.olean $LIB/$GEN/$m.ilean; done; } )
+    tar czf out/split/parts-$IDX-$PART.tgz $L2 || return 1; ls -l out/split/parts-$IDX-$PART.tgz; return 0
+  fi
   TH=Delta5.K6.Fast3.stL_line$IDX
   cat > $OUTD/AxFinal.lean <<LEAN
 import LRSpectrumFull.Delta5.K6.Fast3.GenST5.ST5L${IDX}_top
