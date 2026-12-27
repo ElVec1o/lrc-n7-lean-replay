@@ -151,6 +151,7 @@ jobs:
       - name: unpack oleans
         run: |
           ls -l out/dl/*
+          mkdir -p .lake/build/lib/lean
           for f in out/dl/*/*.tar.zst; do zstd -dc "$f" | tar -xf - -C .lake/build/lib/lean; done
           # all 159 generated chunk modules must be there
           awk -F'\t' '!/^#/{n=$1; s=n; sub(/_[0-9]+$/,"",s); d=(s=="kle3")?"F":"FC"; print "LRSpectrumFull/Delta5/N7K4S/" d "/" n ".olean"}' k4regen/ledger_ck.tsv > out/need-oleans.txt
