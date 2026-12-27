@@ -50,7 +50,7 @@ def anomaly(code, msg):
 done_rows = {l.split('\t')[0] for l in open(ROWS) if l.strip()}
 class Tile:
     def __init__(s, i):
-        s.id = i; s.pfx = 'P3T_' + i; s.dir = os.path.join(OUT, i); s.src = os.path.join(s.dir, 'src'); s.lib = os.path.join(s.dir, 'lib')
+        s.id = i; s.pfx = 'P3T_' + i; s.dir = os.path.join(OUT, i); s.src = os.path.join(s.dir, 'src'); s.lib = LIB      # shared olean tree: Lean resolves a package root to the FIRST search dir that holds it, so the tile oleans must live next to the base oleans
         s.nodes = ref[i][0]; s.state = 'new'; s.mods = {}; s.cpu = 0.0; s.leanwall = 0.0; s.peak = 0; s.genwall = 0.0; s.root = None; s.nmod = 0
     def modpath(s, m): return os.path.join(s.src, GEN8, m + '.lean')
     def isdone(s, m): return os.path.exists(os.path.join(s.dir, 'done', m))
@@ -72,11 +72,17 @@ def lean_cmd(tile, rel, output=True):
         os.makedirs(os.path.dirname(os.path.join(tile.lib, rel)), exist_ok=True)
         c += ['-o', os.path.join(tile.lib, rel + '.olean'), '-i', os.path.join(tile.lib, rel + '.ilean')]
     return c + [srcf]
-def lean_env(tile): return {'LEAN_PATH': '%s:%s:%s' % (tile.lib, LIB, LP)}
+def lean_env(tile): return {'LEAN_PATH': '%s:%s' % (LIB, LP)}
+def purge(t):
+    for d in (GEN8, BRD):
+        dd = os.path.join(LIB, d)
+        if os.path.isdir(dd):
+            for f in os.listdir(dd):
+                if f.startswith(t.pfx + '_') or f == 'B_' + t.id + '.olean' or f == 'B_' + t.id + '.ilean': os.remove(os.path.join(dd, f))
 
 def start_gen(t):
-    shutil.rmtree(t.dir, ignore_errors=True)
-    for d in ('lib', 'done', os.path.join('src', 'LRSpectrumFull/Delta5/K6/Fast3'), os.path.join('src', BRD)): os.makedirs(os.path.join(t.dir, d), exist_ok=True)
+    shutil.rmtree(t.dir, ignore_errors=True); purge(t)
+    for d in ('done', os.path.join('src', 'LRSpectrumFull/Delta5/K6/Fast3'), os.path.join('src', BRD)): os.makedirs(os.path.join(t.dir, d), exist_ok=True)
     z1lo, z1hi, z2lo, z2hi = pieces[t.id][:4]
     g = os.path.join(t.src, GEN8)
     cmd = ('set -o pipefail; { env %s Z1LO=%s Z1HI=%s Z2LO=%s Z2HI=%s C0=%s ROOT3= %s/hk6v %s 2> %s/hk6v.err | tee >(env FRULE=new %s/hk6vchk %s > %s/chk.a 2> %s/chk.err) | '
@@ -162,7 +168,7 @@ def finish_tile(t, axs):
     open(ROWS, 'a').write(row + '\n'); done_rows.add(t.id)
     if cpu > 0: measured.append(cpu / max(t.nodes, 1)); RATE = max(measured)
     log('TILE PASS', t.id, 'nodes', t.nodes, 'modules', t.nmod, 'cpu_s %.0f' % cpu, 'ms/node %.2f' % (1000 * cpu / t.nodes), 'axioms', axs)
-    shutil.rmtree(t.dir, ignore_errors=True); t.state = 'done'
+    shutil.rmtree(t.dir, ignore_errors=True); purge(t); t.state = 'done'
 
 def monitor():
     global running

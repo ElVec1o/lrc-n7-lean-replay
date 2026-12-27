@@ -203,7 +203,10 @@ jobs:
       - name: restore state of an earlier attempt
         uses: actions/cache/restore@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-none
           restore-keys: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-
 '''
@@ -220,7 +223,10 @@ S = '''      - name: segment @K@
       - name: save state after segment @K@
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-@KK@
       - name: delete the previous state key
         continue-on-error: true

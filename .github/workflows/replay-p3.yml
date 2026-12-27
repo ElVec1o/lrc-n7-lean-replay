@@ -199,7 +199,10 @@ jobs:
       - name: restore state of an earlier attempt
         uses: actions/cache/restore@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-none
           restore-keys: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-
       - name: segment 1
@@ -215,7 +218,10 @@ jobs:
       - name: save state after segment 1
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-01
       - name: delete the previous state key
         continue-on-error: true
@@ -235,7 +241,10 @@ jobs:
       - name: save state after segment 2
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-02
       - name: delete the previous state key
         continue-on-error: true
@@ -255,7 +264,10 @@ jobs:
       - name: save state after segment 3
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-03
       - name: delete the previous state key
         continue-on-error: true
@@ -275,7 +287,10 @@ jobs:
       - name: save state after segment 4
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-04
       - name: delete the previous state key
         continue-on-error: true
@@ -295,7 +310,10 @@ jobs:
       - name: save state after segment 5
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-05
       - name: delete the previous state key
         continue-on-error: true
@@ -315,7 +333,10 @@ jobs:
       - name: save state after segment 6
         uses: actions/cache/save@v4
         with:
-          path: out/p3t/${{ steps.nm.outputs.n }}
+          path: |
+            out/p3t/${{ steps.nm.outputs.n }}
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
+            .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
           key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-06
       - name: delete the previous state key
         continue-on-error: true
