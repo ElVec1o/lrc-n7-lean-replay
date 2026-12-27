@@ -10,8 +10,17 @@ __pycache__/
 /data/n7k4s/*/mats.txt
 /LRSpectrumFull/Delta5/N7K4S/F/
 /LRSpectrumFull/Delta5/N7K4S/FC/
+<<<<<<< HEAD
 
 # replay-p3: generated Lean (never in git)
 /LRSpectrumFull/Delta5/N7/P3/Data/
 /LRSpectrumFull/Delta5/N7/P3/Br/
 /LRSpectrumFull/Delta5/K6/Fast3/Gen8/
+=======
+/LRSpectrumFull/Delta5/N7/M1/Gen/P*
+/LRSpectrumFull/Delta5/N7/M1/Gen/Lane.lean
+/LRSpectrumFull/Delta5/N7/M1/Gen/Ext.lean
+/LRSpectrumFull/Delta5/N7/M1/Gen/JobCover_*.lean
+/LRSpectrumFull/Delta5/N7/M1/Gen/Cluster_*.lean
+/LRSpectrumFull/Delta5/N7/M1/Gen/Assembly.lean
+>>>>>>> 6e09173 (replay-l26: cluster replay with the GEN_M23 generator (ExtAll hypotheses, roots data, parallel build), l26-assemble, maxpar for replay-k5)

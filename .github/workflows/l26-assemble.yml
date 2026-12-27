@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# l26-assemble: glue of the 91 cluster statements of replay-l26 into  St6_L26_of_clusters (h208 h5 h527) (h_k : Stmt_k, all k) : St 6 L26   (m23gen --assemble).
+# Inputs: baserun = run id of a replay-l26 run whose artifact l26base is still available; runs = comma list of replay-l26 run ids holding the l26-k### artifacts.
+# Every cluster must have a PASS ledger row; the stmt files are copied verbatim into the assembly (same text the job's kernel proved).  The result is conditional on the St(5) lines
+# 208, 5, 527 (replay-st5 ledger) and, as Lean statements, on the 91 cluster theorems being the ones proved in the jobs (hash-compared here, not by Lean).
+name: l26-assemble
+on:
+  workflow_dispatch:
+    inputs:
+      baserun:
+        type: string
+        description: "replay-l26 run id with the l26base and l26tools artifacts"
+      runs:
+        type: string
+        description: "comma list of replay-l26 run ids with cluster artifacts"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - name: fetch base, tools and cluster results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/base out/bin out/arts
+          gh run download "${{ inputs.baserun }}" -n l26base -D out/base
+          gh run download "${{ inputs.baserun }}" -n l26tools -D out/bin
+          for r in $(echo "${{ inputs.runs }}" | tr ',' ' '); do gh run download "$r" -p 'l26-k*' -D "out/arts/$r"; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
+          chmod +x out/bin/m23gen
+      - name: collect the stmt files (every cluster PASS, standard axioms)
+        run: |
+          python3 -I - <<'PY'
+          import glob, os, shutil
+          os.makedirs('out/stmts', exist_ok=True); seen = {}
+          for led in sorted(glob.glob('out/arts/*/l26-k*/ledger.tsv')):
+              d = os.path.dirname(led); r = open(led).read().splitlines()[1].split('\t'); k = r[0]
+              assert r[-1] == 'PASS', (k, r)
+              ax = open(d + '/axioms.txt').read()
+              assert 'sorryAx' not in ax and 'propext' in ax, (k, ax)
+              st = glob.glob(d + '/stmt-*.tsv'); assert len(st) == 1, (k, st)
+              seen[k] = (st[0], r[3]); shutil.copy(st[0], 'out/stmts/')
+          plan = [l.split('\t')[0] for l in open('data/l26/plan.tsv')]
+          miss = [k for k in plan if k not in seen]
+          print('clusters with PASS ledger', len(seen), 'of', len(plan), 'missing', miss[:10])
+          assert not miss
+          PY
+      - name: generate the assembly and compile it
+        run: |
+          PAR="$(cat data/l26/lane_par.txt)"
+          out/bin/m23gen --assemble 1 --out . --par "$PAR" --stmts out/stmts | tee out/assemble.log
+          grep -q 'ASSEMBLY OK' out/assemble.log
+          ! grep -E 'sorry|native_decide|^axiom ' LRSpectrumFull/Delta5/N7/M1/Gen/Assembly.lean
+          printf 'LRSpectrumFull.Delta5.N7.M1.Gen.Lane\nLRSpectrumFull.Delta5.N7.M1.Gen.Assembly\n' > out/asm.list
+          scripts/ci/build.sh out/asm.list l26-assembly 2>&1 | tee out/asm-build.log
+          grep -h "St6_L26_of_clusters' depends on axioms" out/logs/*Assembly.log | tee out/assembly-axioms.txt
+          test -s out/assembly-axioms.txt && ! grep -Eq 'sorryAx|ofReduceBool' out/assembly-axioms.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l26-assembly
+          path: |
+            out/assemble.log
+            out/asm-build.log
+            out/assembly-axioms.txt
+            out/stmts
+            out/ledger-l26-assembly.tsv
+            LRSpectrumFull/Delta5/N7/M1/Gen/Assembly.lean
+          overwrite: true

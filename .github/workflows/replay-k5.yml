@@ -40,6 +40,10 @@ on:
         description: "run the assemble job (needs ALL regions and pf true)"
         type: string
         default: "false"
+      maxpar:
+        description: "concurrent jobs per matrix stage (the account runs at most 20 jobs at once across all workflows)"
+        type: string
+        default: "20"
       st5run:
         description: "run id of a finished replay-st5 run whose st5-summary artifact holds the St(5) ledger (empty: skip the ledger check)"
         type: string
@@ -102,7 +106,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.gen) }}
     steps:
@@ -145,7 +149,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
       matrix:
         job: ${{ fromJSON(needs.plan2.outputs.box) }}
     steps:
@@ -183,7 +187,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.pf) }}
     steps:
