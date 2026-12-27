@@ -57,7 +57,7 @@ one_line() {   # one_line IDX : steps for one table line; every step `|| return 
   fi
   if [ "$STAGE" = gen ]; then
     echo $SEEDSHA > $OUTD/seedsha.txt; echo $NODES > $OUTD/nodes.txt; mkdir -p out/split
-    tar czf out/split/gen-$IDX.tgz $GEN/ST5L${IDX}_*.lean $OUTD/seedsha.txt $OUTD/nodes.txt $OUTD/n6gen.log $OUTD/engine.log || return 1
+    tar czf out/split/gen-$IDX.tgz $OUTD/sfb $GEN/ST5L${IDX}_*.lean $OUTD/seedsha.txt $OUTD/nodes.txt $OUTD/n6gen.log $OUTD/engine.log || return 1
     ls -l out/split/gen-$IDX.tgz; return 0
   fi
   mods="ST5L${IDX}_cells"; ng=$(ls $GEN/ST5L${IDX}_g*.lean | wc -l); for g in $(seq 0 $((ng-1))); do mods="$mods ST5L${IDX}_g$g"; done; mods="$mods ST5L${IDX}_final ST5L${IDX}_top"
