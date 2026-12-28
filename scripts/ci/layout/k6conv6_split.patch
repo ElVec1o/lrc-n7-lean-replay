@@ -1,0 +1,112 @@
+--- a/rust/k6/src/k6conv6.rs	2026-12-29 00:29:45
++++ b/rust/k6/src/k6conv6.rs	2026-12-29 00:29:45
+@@ -78,7 +78,7 @@
+ enum Seg { Own(Tok), Child(Res), Detached(Res) } // Detached: T child, emitted as its own chunk root with NO hole token in the parent stream (the T node itself is a hypothesis hole)
+ 
+ struct CRec { tags: String, full: bool, st: String, nst: String, file: usize, parent: Option<usize>, ntok: usize, nodes: u64 }
+-struct COut { id: usize, text: String, holes: Vec<usize> }
++struct COut { id: usize, text: String, atext: String, holes: Vec<usize> }
+ struct FOut { idx: usize, chunks: Vec<COut>, ntok: usize }
+ 
+ struct Ctx {
+@@ -87,6 +87,7 @@
+     micro: String, micro_n: usize, micro_tag: i32, micro_max: usize, unsup: BTreeMap<String, u64>, v_leaves: u64, v_lanes: u64, fallback_mn: u64, mn64_leaves: u64, mn_leaves: u64, maxchunk: usize,
+     hist: BTreeMap<i32, u64>, tok_total: u64, nodes_total: u64, full_tok: u64, full_nodes: u64, nfull: u64, nchunks_hyp: u64,
+     files_written: Vec<(usize, usize, usize)>, // idx, tokens, chunks
++    split: bool, asm: Vec<(usize, String, std::collections::BTreeSet<usize>)>, // SPLIT=1 layout: (file idx, a_ theorems, child files)
+     lines: Vec<Vec<(i128, i128)>>, dsets: Vec<Vec<i128>>, p_leaves: u64, q_leaves: u64, v64_leaves: u64,
+ }
+ 
+@@ -424,10 +425,11 @@
+     let holes_hex: Vec<String> = holes.iter().map(|(_, h)| h.clone()).collect();
+     let mut text = format!("theorem ck_{id} : chunkChk8 tblL5 \u{27e8}{root}, [{h}], {t}, {p}\u{27e9} = true := by decide +kernel\n\n",
+         id = id, root = rootx, h = holes_hex.join(", "), t = tb.hex(), p = pool.hex());
+-    let mut nst = String::new();
++    let mut nst = String::new(); let mut atext = String::new();
+     if full {
+         let tup = if holes.is_empty() { "trivial".to_string() } else { format!("\u{27e8}{}, trivial\u{27e9}", holes.iter().map(|(g, _)| format!("a_{}", g.unwrap())).collect::<Vec<_>>().join(", ")) };
+-        write!(text, "theorem a_{id} : PSem6 tblL5 ({root}) := chunk8_sound tblL5 _ ck_{id} {tup}\n\n", id = id, root = rootx, tup = tup).unwrap();
++        if c.split { write!(atext, "theorem a_{id} : PSem6 tblL5 ({root}) := chunk8_sound tblL5 _ ck_{id} {tup}\n\n", id = id, root = rootx, tup = tup).unwrap(); }
++        else { write!(text, "theorem a_{id} : PSem6 tblL5 ({root}) := chunk8_sound tblL5 _ ck_{id} {tup}\n\n", id = id, root = rootx, tup = tup).unwrap(); }
+         nst = nst_lit(&st.0, st.1).expect("coordinate not representable");
+         c.nfull += 1; c.full_tok += ntok as u64; c.full_nodes += r.nodes;
+     }
+@@ -436,14 +438,14 @@
+     let mut th: BTreeMap<i32, u32> = BTreeMap::new(); for t in &r.toks { *th.entry(t.tag).or_insert(0) += 1; }
+     let tags = th.iter().map(|(k, v)| format!("{}:{}", k, v)).collect::<Vec<_>>().join(",");
+     c.recs.push(CRec { tags, full, st: rootx, nst, file: c.fcount, parent: None, ntok, nodes: r.nodes });
+-    c.cur.push(COut { id, text, holes: if full { holes.iter().filter_map(|(g, _)| *g).collect() } else { vec![] } }); c.cur_tok += ntok;
++    c.cur.push(COut { id, text, atext, holes: if full { holes.iter().filter_map(|(g, _)| *g).collect() } else { vec![] } }); c.cur_tok += ntok;
+     if (c.filech > 0 && c.cur.len() >= c.filech) || (c.filech == 0 && c.cur_tok >= c.filemin) { close_file(c); }
+     id
+ }
+ 
+ fn write_file(c: &Ctx, f: &FOut) { if std::env::var("COUNTONLY").is_ok() { return; }
+     let mut imps: std::collections::BTreeSet<usize> = Default::default();
+-    for ch in &f.chunks { for &h in &ch.holes { let hf = c.recs[h].file; if hf != f.idx { imps.insert(hf); } } }
++    if !c.split { for ch in &f.chunks { for &h in &ch.holes { let hf = c.recs[h].file; if hf != f.idx { imps.insert(hf); } } } }
+     let mut s = String::new();
+     s += "import LRSpectrumFull.Delta5.N7.P3.MN64\n";
+     for i in &imps { writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_{}", c.prefix, i).unwrap(); }
+@@ -452,10 +454,16 @@
+     writeln!(s, "end Delta5.K6.Fast3.Gen8.{}", c.prefix).unwrap();
+     std::fs::write(format!("{}.tmp/{}_{}.lean", c.outdir, c.prefix, f.idx), s).unwrap();
+ }
++fn stash_asm(c: &mut Ctx, f: &FOut) {
++    if !c.split { return; }
++    let mut deps: std::collections::BTreeSet<usize> = Default::default(); let mut t = String::new();
++    for ch in &f.chunks { t += &ch.atext; for &h in &ch.holes { let hf = c.recs[h].file; if hf != f.idx { deps.insert(hf); } } }
++    c.asm.push((f.idx, t, deps));
++}
+ fn close_file(c: &mut Ctx) {
+     let ch = std::mem::take(&mut c.cur); let f = FOut { idx: c.fcount, chunks: ch, ntok: c.cur_tok };
+     c.fcount += 1; c.cur_tok = 0;
+-    if let Some(p) = c.pending.take() { write_file(c, &p); c.files_written.push((p.idx, p.ntok, p.chunks.len())); }
++    if let Some(p) = c.pending.take() { stash_asm(c, &p); write_file(c, &p); c.files_written.push((p.idx, p.ntok, p.chunks.len())); }
+     c.pending = Some(f);
+ }
+ fn finalize_files(c: &mut Ctx) {
+@@ -466,14 +474,14 @@
+             p.ntok += c.cur_tok; p.chunks.extend(std::mem::take(&mut c.cur)); c.cur_tok = 0; c.pending = Some(p);
+         } else { close_file(c); }
+     }
+-    if let Some(p) = c.pending.take() { write_file(c, &p); c.files_written.push((p.idx, p.ntok, p.chunks.len())); }
++    if let Some(p) = c.pending.take() { stash_asm(c, &p); write_file(c, &p); c.files_written.push((p.idx, p.ntok, p.chunks.len())); }
+ }
+ 
+ fn run(outdir: &str, prefix: &str, limit: usize, filemin: usize, filech: usize) -> Result<(), String> {
+     let _ = std::fs::remove_dir_all(format!("{}.tmp", outdir)); std::fs::create_dir_all(format!("{}.tmp", outdir)).map_err(|e| e.to_string())?;
+     let it: Box<dyn Iterator<Item = String>> = Box::new(std::io::BufReader::with_capacity(1 << 20, std::io::stdin()).lines().map(|l| l.unwrap()).filter(|l| !l.trim().is_empty()));
+     let mut c = Ctx { it, nlines: 0, limit, filemin, filech, recs: vec![], cur: vec![], cur_tok: 0, pending: None, fcount: 0, outdir: outdir.to_string(), prefix: prefix.to_string(),
+-        micro: String::new(), micro_n: 0, micro_tag: std::env::var("MICRO").ok().and_then(|x| x.split(':').next().and_then(|y| y.parse().ok())).unwrap_or(-1), micro_max: std::env::var("MICRO").ok().and_then(|x| x.split(':').nth(1).and_then(|y| y.parse().ok())).unwrap_or(0), unsup: Default::default(), v_leaves: 0, v_lanes: 0, fallback_mn: 0, mn64_leaves: 0, mn_leaves: 0, maxchunk: 0, hist: Default::default(), tok_total: 0, nodes_total: 0, full_tok: 0, full_nodes: 0, nfull: 0, nchunks_hyp: 0, files_written: vec![], lines: vec![], dsets: vec![], p_leaves: 0, q_leaves: 0, v64_leaves: 0 };
++        micro: String::new(), micro_n: 0, micro_tag: std::env::var("MICRO").ok().and_then(|x| x.split(':').next().and_then(|y| y.parse().ok())).unwrap_or(-1), micro_max: std::env::var("MICRO").ok().and_then(|x| x.split(':').nth(1).and_then(|y| y.parse().ok())).unwrap_or(0), unsup: Default::default(), v_leaves: 0, v_lanes: 0, fallback_mn: 0, mn64_leaves: 0, mn_leaves: 0, maxchunk: 0, hist: Default::default(), tok_total: 0, nodes_total: 0, full_tok: 0, full_nodes: 0, nfull: 0, nchunks_hyp: 0, files_written: vec![], split: std::env::var("SPLIT").map_or(false, |x| x == "1"), asm: vec![], lines: vec![], dsets: vec![], p_leaves: 0, q_leaves: 0, v64_leaves: 0 };
+     { let lp = std::env::var("L5LIST").unwrap_or_default();
+       if !lp.is_empty() { for line in std::fs::read_to_string(&lp).map_err(|e| e.to_string())?.lines() {
+           let w = line.split_whitespace().next().unwrap_or(""); if w.is_empty() || w.starts_with('#') { continue; }
+@@ -489,6 +497,17 @@
+     let rst = (root.bs.clone(), root.base); let rnodes = root.nodes; let _ = rnodes;
+     let root_id = emit_chunk(&mut c, root, rst);
+     finalize_files(&mut c);
++    if c.split {
++        assert!(c.filech > 0, "SPLIT=1 needs FILECH>0");
++        for (idx, t, deps) in &c.asm {
++            let mut s = String::from("import LRSpectrumFull.Delta5.N7.P3.MN64\n");
++            writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_{}", prefix, idx).unwrap();
++            for d in deps { writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_A{}", prefix, d).unwrap(); }
++            write!(s, "\nset_option Elab.async false\nset_option linter.all false\nset_option maxRecDepth 100000\n\nopen Delta5.K6 Delta5.K6.Fast Delta5.K6.Fast2 Delta5.K6.Fast3\n\nnamespace Delta5.K6.Fast3.Gen8.{}\n\n", prefix).unwrap();
++            s += t; writeln!(s, "end Delta5.K6.Fast3.Gen8.{}", prefix).unwrap();
++            std::fs::write(format!("{}.tmp/{}_A{}.lean", outdir, prefix, idx), s).unwrap();
++        }
++    }
+     // tops: good chunks whose parent chunk is bad (or the root)
+     let topmax: usize = std::env::var("TOPMAX").ok().and_then(|x| x.parse().ok()).unwrap_or(400);
+     let mut tops: Vec<usize> = vec![];
+@@ -499,7 +518,7 @@
+         let mut fs: std::collections::BTreeSet<usize> = Default::default(); for &&i in &used { fs.insert(c.recs[i].file); }
+         if c.filech > 0 { for (fi, _, _) in &c.files_written { fs.insert(*fi); } } // chain: the final module imports every chunk module (build order check)
+         let mut s = String::from("import LRSpectrumFull.Delta5.N7.P3.MN64\n");
+-        for f in &fs { writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_{}", c.prefix, f).unwrap(); }
++        for f in &fs { if c.split { writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_A{}", c.prefix, f).unwrap(); } else { writeln!(s, "import LRSpectrumFull.Delta5.K6.Fast3.Gen8.{}_{}", c.prefix, f).unwrap(); } }
+         write!(s, "\nset_option Elab.async false\nset_option linter.all false\nset_option maxRecDepth 100000\n\nopen Delta5.K6 Delta5.K6.Fast Delta5.K6.Fast2 Delta5.K6.Fast3\n\nnamespace Delta5.K6.Fast3.Gen8.{}\n\n", c.prefix).unwrap();
+         for &&i in &used { let r = &c.recs[i];
+             write!(s, "theorem fh_{i} : decSt {h} = {n} := by decide +kernel\n\ntheorem final_{i} : TblOK tblL5 → KSem (toK ({n})) := fun hT => Eq.mp (congrArg (fun s => KSem (toK s)) fh_{i}) (a_{i} hT)\n\n", i = i, h = r.st, n = r.nst).unwrap(); }

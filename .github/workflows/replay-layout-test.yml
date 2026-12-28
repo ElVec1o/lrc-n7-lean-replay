@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-layout-test (LAYOUT_TEST 2026-12-29): two measurements of the module layout of the P3 tile replay.  Separate from replay-p3 and from the P3 wave driver.
+#  T1: lean parallel-scaling microbenchmark (1 / 2 / 4 concurrent copies of one real merged kernel-check module of tile `tile`), job t1.
+#  T2: one whole tile replayed with the SPLIT layout (patch scripts/ci/layout/k6conv6_split.patch: ck_ theorems in modules that import only MN64, a_ theorems in assembly modules),
+#      driver scripts/ci/layout/p3l_run.py = p3t_run.py + SPLIT + timings, job t2.  The checker line, hash and the axioms line are verified exactly as in p3t_run.py.
+# Uses the p3base artifact of an earlier replay-p3 run (input base_run).  Generated Lean is never stored in git; only rows/timings/logs are kept as artifacts.
+name: replay-layout-test
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "t1 | t2 | both"
+        type: string
+        default: "both"
+      tile:
+        description: "P3 tile id"
+        type: string
+        default: "t01341"
+      base_run:
+        description: "run id of an earlier replay-p3 run whose artifact p3base is reused"
+        type: string
+        default: "52113457287"
+      k:
+        description: "T1: number of ck modules merged into the benchmark module"
+        type: string
+        default: "8"
+      lanes:
+        description: "T2: lean processes"
+        type: string
+        default: "4"
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  t1:
+    if: ${{ inputs.test == 't1' || inputs.test == 'both' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - name: hardware
+        run: |
+          { nproc; lscpu; free -m; cat /proc/meminfo | head -3; df -h . ; } | tee hw.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: p3base
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+      - name: unpack base, patch and build tools
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/p3-base.tar.gz -C .lake/build/lib/lean
+          patch -p1 < scripts/ci/layout/k6conv6_split.patch
+          (cd rust/k6 && cargo build --release 2>&1 | tail -2)
+          ls -l rust/k6/target/release/hk6v rust/k6/target/release/k6conv6
+      - name: generate the tile (SPLIT layout)
+        run: |
+          mkdir -p out/t1
+          /usr/bin/time -f "gen wall %e s" scripts/ci/layout/gen_tile.sh '${{ inputs.tile }}' "$PWD/out/t1/gen" 1 2>&1 | tail -20
+          ls out/t1/gen/LRSpectrumFull/Delta5/K6/Fast3/Gen8 | wc -l
+      - name: T1 scaling benchmark
+        run: |
+          python3 -I scripts/ci/layout/t1_bench.py "$PWD/out/t1/gen" 'P3T_${{ inputs.tile }}' 100 '${{ inputs.k }}' "$PWD/out/t1/bench" 2>&1 | tee out/t1/t1.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-t1
+          path: |
+            hw.txt
+            out/t1/t1.log
+            out/t1/bench/t1_rows.json
+            out/t1/bench/*.log
+            out/t1/gen/conv.err
+          retention-days: 14
+
+  t2:
+    if: ${{ inputs.test == 't2' || inputs.test == 'both' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: p3base
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+      - name: unpack base, patch and build tools
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/p3-base.tar.gz -C .lake/build/lib/lean
+          patch -p1 < scripts/ci/layout/k6conv6_split.patch
+          (cd rust/k6 && cargo build --release 2>&1 | tail -2)
+          (cd rust/p3 && cargo build --release 2>&1 | tail -2)
+          ls -l rust/k6/target/release/hk6v rust/k6/target/release/k6conv6 rust/p3/target/release/hk6vchk
+      - name: T2 tile replay with the SPLIT layout
+        env:
+          LANES: ${{ inputs.lanes }}
+          SPLIT: "1"
+          BUDGET_MIN: "300"
+          JOB_T0: "0"
+        run: |
+          export JOB_T0=$(date +%s)
+          mkdir -p out
+          { date -u +%T; python3 -I scripts/ci/layout/p3l_run.py L1 '${{ inputs.tile }}'; echo "exit $?"; date -u +%T; } 2>&1 | tee out/t2.log
+          grep -q "TILE PASS" out/t2.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-t2
+          path: |
+            out/t2.log
+            out/p3t/*/rows.tsv
+            out/p3t/*/timings.tsv
+            out/p3t/*/br
+            out/p3t/*/ANOMALY
+          retention-days: 14
