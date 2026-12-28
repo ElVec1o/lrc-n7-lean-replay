@@ -15,7 +15,7 @@ LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"; LIB=.lake/bu
 GEN=LRSpectrumFull/Delta5/K6/Fast3/GenST5; mkdir -p "$GEN" "$LIB/$GEN" out/st5
 M4="4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0"; S4="4,1:0;4,2:0;4,3:0;4,4:0;4,5:0;4,6:0"
 OPT="score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0"
-STAGE=${STAGE:-all}; PART=${PART:-0}; NPARTS=${NPARTS:-1}   # STAGE: all | gen | part | final (split of one huge line over several jobs; gen/part/final exchange files through out/split)
+LINKPART=${LINKPART:-}; STAGE=${STAGE:-all}; PART=${PART:-0}; NPARTS=${NPARTS:-1}   # STAGE: all | gen | part | final (split of one huge line over several jobs; gen/part/final exchange files through out/split)
 FAILS=0; TOPS=""
 compile() {   # compile MODULE-NAME (file in $GEN) ; sets WALL, PA, PH ; returns 0/1
   local m=$1 rel=$GEN/$1 S0=$(date +%s) pa=0 ph=0 a h pid
@@ -115,6 +115,39 @@ set -- $(echo $TOPS | tr ' ' '\n' | sort -u)
 if [ $# -ge 2 ]; then
   P=Pair_$(echo "$LIST" | tr ':' '_' | cut -c1-60); { for t in "$@"; do echo "import LRSpectrumFull.Delta5.K6.Fast3.GenST5.$t"; done; echo; echo "#print axioms Delta5.K6.Fast3.stL_line$(echo $1 | sed 's/ST5L\([0-9]*\)_top/\1/')"; } > $GEN/$P.lean
   OUTD=out/st5; if compile $P; then echo "PAIR IMPORT PASS $P ($# lines, wall ${WALL}s)" | tee out/st5/pair-$P.txt; else echo "PAIR IMPORT FAIL $P" | tee out/st5/pair-$P.txt; FAILS=$((FAILS+1)); fi
+fi
+# tiered kernel link (LINKPART=k): `partOk<k> : forall l in LP<k>, StD 9 4 l` proved from the compiled theorems stL_line<idx> of THIS job (scripts/ci/k5_linkgen.py part), axioms checked non-vacuously
+if [ -n "$LINKPART" ] && [ "$STAGE" != gen ] && [ "$STAGE" != part ]; then
+  K=$LINKPART; LM=PinsLinkP$K; LD=out/link; mkdir -p $LD; OUTD=$LD; LST=FAIL; TH=-; DH=-; AXK=-
+  IDS=$(python3 scripts/ci/k5_linkgen.py ids $K)
+  if [ "$(echo $IDS | tr ':' '\n' | sort -n | tr '\n' ' ')" != "$(echo $LIST | tr ':' '\n' | sort -n | tr '\n' ' ')" ]; then echo "LINK PART $K lines $IDS differ from the job lines $LIST"; FAILS=$((FAILS+1))
+  elif [ $FAILS != 0 ]; then echo "LINK PART $K skipped: $FAILS line failures"
+  else
+    python3 scripts/ci/k5_linkgen.py defs $LD/PinsPartDefs.regen.lean && python3 scripts/ci/k5_linkgen.py part $K $GEN/$LM.lean || FAILS=$((FAILS+1))
+    DSHA=$(sha256sum $LD/PinsPartDefs.regen.lean | cut -d' ' -f1); PSHA=$(sha256sum $GEN/$LM.lean | cut -d' ' -f1)
+    if grep -l -w -E 'sorry|native_decide|axiom|ofReduceBool|implemented_by|extern|unsafe|partial|opaque|skipKernelTC' $GEN/$LM.lean; then echo "FORBIDDEN WORD in $LM"; FAILS=$((FAILS+1)); fi
+    if [ $FAILS = 0 ] && compile $LM; then
+      cat > $LD/AxLink.lean <<LEAN
+import LRSpectrumFull.Delta5.K6.Fast3.GenST5.$LM
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let n : Name := \`Delta5.K5.Final.partOk$K
+  let d : Name := \`Delta5.K5.Final.LP$K
+  let ax ← liftCoreM (Lean.collectAxioms n)
+  let ci ← liftCoreM (getConstInfo n)
+  let di ← liftCoreM (getConstInfo d)
+  let ok : List Name := [\`propext, \`Classical.choice, \`Quot.sound]
+  logInfo m!"AXLINK {n} typehash={ci.type.hash} defhash={di.value!.hash} axioms={ax}"
+  if ax.any (fun a => !ok.contains a) then throwError "AXLINK FAIL {n}: {ax}"
+LEAN
+      LEAN_PATH="$PWD/$LIB:$LP" "$LEAN" -R . $LD/AxLink.lean < /dev/null > $LD/axlink.txt 2>&1; rc=$?; cat $LD/axlink.txt
+      if [ $rc = 0 ] && grep -q "AXLINK Delta5.K5.Final.partOk$K " $LD/axlink.txt && ! grep -qE 'sorryAx|Unknown constant|error' $LD/axlink.txt; then
+        LST=PASS; TH=$(sed -n 's/.*typehash=\([0-9]*\) .*/\1/p' $LD/axlink.txt | head -1); DH=$(sed -n 's/.*defhash=\([0-9]*\) .*/\1/p' $LD/axlink.txt | head -1); AXK=$(sed -n 's/.*axioms=//p' $LD/axlink.txt | head -1)
+      else FAILS=$((FAILS+1)); fi
+    else FAILS=$((FAILS+1)); fi
+    printf 'part\tlines\tdefs_sha256\tpartial_sha256\ttypehash\tdefhash\taxioms\tstatus\n%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$K" "$IDS" "$DSHA" "$PSHA" "$TH" "$DH" "$AXK" "$LST" > $LD/link-p$K.tsv
+    cat $LD/link-p$K.tsv
+  fi
 fi
 echo "JOB DONE lines=$LIST failures=$FAILS"
 [ $FAILS = 0 ]

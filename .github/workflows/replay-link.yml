@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-link: tiered kernel link of the St(5) lines.  One matrix job per LINK PART k (data/k5/linkparts.tsv, a partition of the 509 `usedLines`): the job compiles the
+# St(5) line modules of its lines exactly as replay-st5 does and then, in the SAME job and the same Lean environment, the module PinsLinkP<k> (scripts/ci/k5_linkgen.py part),
+# whose theorem `partOk<k> : forall l in LP<k>, StD 9 4 l` takes every statement from the compiled `stL_line<idx>`.  The axioms of partOk<k> are checked non-vacuously and its type
+# hash and the hash of LP<k> are written to the ledger.  The glue (workflow k5-link-glue) states hK5 from the same partOk<k> statements; scripts/ci/link_verify.py compares the hashes.
+# Triggered ONLY by hand.  Line 538 (split) is run by replay-st5-split with the input linkpart.
+name: replay-link
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "link parts (data/k5/linkparts.tsv): comma separated part numbers, or all"
+        type: string
+        default: "0"
+      maxpar:
+        description: "concurrent line jobs (account limit 20 hosted jobs across all repos; LRC cap 18 total, see scripts/ci/CI_CAP.md)"
+        type: string
+        default: "3"
+      regen:
+        description: "line indices that must be regenerated instead of using the stored seed (comma separated); lines without a stored seed are regenerated anyway"
+        type: string
+        default: ""
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+      parts: ${{ steps.m.outputs.parts }}
+      partlist: ${{ steps.m.outputs.partlist }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          PARTS: ${{ inputs.parts }}
+        run: python3 scripts/ci/link_plan.py "$PARTS" | tee -a "$GITHUB_OUTPUT"
+
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build st5gen, n6gen, n6c9d
+        run: |
+          cargo --version
+          for c in st5gen n6gen n6c9d; do (cd rust/$c && cargo build --release); done
+          ls -l rust/st5gen/target/release/st5gen rust/n6gen/target/release/n6gen rust/n6c9d/target/release/n6c9d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5tools
+          path: |
+            rust/st5gen/target/release/st5gen
+            rust/n6gen/target/release/n6gen
+            rust/n6c9d/target/release/n6c9d
+          retention-days: 7
+
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean, data paths are repository-relative
+        run: |
+          python3 scripts/ci/scan.py
+          scripts/ci/st5_paths.sh
+      - run: scripts/ci/setup.sh
+      - name: build the closure of st5-base (once)
+        run: |
+          mkdir -p out
+          python3 scripts/ci/plan.py list st5-base | tee out/list-st5-base.txt | wc -l
+          scripts/ci/build.sh out/list-st5-base.txt st5-base
+      - name: axioms of the base modules
+        run: scripts/ci/axioms.sh st5-base
+      - name: PinsPartDefs (generated, not in git) compiled once, shared in the base
+        run: |
+          python3 scripts/ci/k5_linkgen.py defs LRSpectrumFull/Delta5/K5/Final/PinsPartDefs.lean
+          sha256sum LRSpectrumFull/Delta5/K5/Final/PinsPartDefs.lean | tee out/pinspartdefs.sha256
+          echo LRSpectrumFull.Delta5.K5.Final.PinsPartDefs > out/list-partdefs.txt
+          scripts/ci/build.sh out/list-partdefs.txt st5-partdefs
+      - name: pack the compiled base
+        run: tar czf out/st5-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/st5-base.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st5base
+          path: out/st5-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st5base-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/logs
+          overwrite: true
+
+  line:
+    needs: [plan, tools, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5tools
+          path: rust/tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: st5base
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          for c in st5gen n6gen n6c9d; do mkdir -p rust/$c/target/release; f=$(find rust/tools -name $c -type f | head -1); cp "$f" rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st5-base.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3 | head -30
+      - name: replay the lines of link part ${{ matrix.job }} and link them
+        run: |
+          J="${{ matrix.job }}"
+          LINKPART="${J%%@*}" scripts/ci/st5_line.sh "${J#*@}" "${{ inputs.regen }}"
+      - name: artifact name
+        if: always()
+        id: nm
+        run: echo "n=$(echo '${{ matrix.job }}' | cut -d@ -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: link-p${{ steps.nm.outputs.n }}
+          path: |
+            out/st5/*/ledger.tsv
+            out/st5/*/modules.tsv
+            out/st5/*/axfinal.txt
+            out/st5/*/generated.sha256
+            out/st5/*/n6gen.log
+            out/st5/*/engine.log
+            out/st5/*/*.log
+            out/st5/pair-*.txt
+            out/link/*.tsv
+            out/link/axlink.txt
+            out/link/PinsPartDefs.regen.lean
+            out/link/*.log
+          overwrite: true
+
+  summary:
+    needs: [plan, line]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: link-p*
+          path: out/lines
+      - name: link ledgers
+        run: |
+          rc=0; python3 scripts/ci/link_verify.py out/lines --expect "${{ needs.plan.outputs.partlist }}" > out/link-summary.txt 2>&1 || rc=$?
+          cat out/link-summary.txt; { echo '```'; cat out/link-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: link-summary
+          path: out/link-summary.txt
+          overwrite: true

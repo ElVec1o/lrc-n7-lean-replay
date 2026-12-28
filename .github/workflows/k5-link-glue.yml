@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# k5-link-glue: the K5 assemble of workflow replay-k5 (same scripts) on the artifacts of a finished replay-k5 run, plus the tiered link glue (scripts/ci/k5_linkgen.py glue):
+# `hK5_of_parts` and `caseKs5_of_parts`, whose hypotheses are the statements `partOk<k> : forall l in LP<k>, StD 9 4 l` proved by the replay-link jobs.  The K5 inputs of the
+# source run are re-uploaded with a long retention (they expire after 3 days).  Triggered ONLY by hand.
+name: k5-link-glue
+on:
+  workflow_dispatch:
+    inputs:
+      k5run:
+        description: "run id of a finished replay-k5 run with box, pf and gen artifacts (same repository)"
+        type: string
+        default: "52123992506"
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  glue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k5base
+          path: out/base
+          run-id: ${{ inputs.k5run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gen-*
+          path: out/gen
+          run-id: ${{ inputs.k5run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ol-*
+          path: out/ol
+          run-id: ${{ inputs.k5run }}
+          github-token: ${{ github.token }}
+      - name: keep the K5 inputs (90 days)
+        run: du -sh out/base out/gen out/ol
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k5-inputs-${{ inputs.k5run }}
+          path: |
+            out/base
+            out/gen
+            out/ol
+          retention-days: 90
+      - run: mkdir -p .lake/build/lib/lean && tar xzf out/base/k5-base.tar.gz -C .lake/build/lib/lean
+      - name: assemble hK5 and the link glue
+        run: |
+          for f in out/ol/ol-pf-*/out/pf16tab-*.sha256 out/ol/ol-pf-*/pf16tab-*.sha256; do [ -f "$f" ] && cp "$f" out/; done
+          scripts/ci/k5_linkglue.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k5-linkglue
+          path: |
+            out/ledger-k5-assemble.tsv
+            out/ledger-k5-linkglue.tsv
+            out/axioms-k5-assemble.txt
+            out/final-axioms.txt
+            out/usedlines.tsv
+            out/link
+            out/logs
+          retention-days: 90
+          overwrite: true

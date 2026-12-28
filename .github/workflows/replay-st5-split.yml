@@ -15,6 +15,10 @@ on:
         description: "number of part jobs (list of indices 0..parts-1)"
         type: string
         default: "[0,1,2,3]"
+      linkpart:
+        description: "link part number (data/k5/linkparts.tsv) whose only line is `line`: the final job then also compiles PinsLinkP<k> and checks partOk<k> (empty: no link)"
+        type: string
+        default: ""
 permissions:
   contents: read
 
@@ -54,6 +58,12 @@ jobs:
           scripts/ci/build.sh out/list-st5-base.txt st5-base
       - name: axioms of the base modules
         run: scripts/ci/axioms.sh st5-base
+      - name: PinsPartDefs (generated, not in git) compiled once, shared in the base
+        run: |
+          python3 scripts/ci/k5_linkgen.py defs LRSpectrumFull/Delta5/K5/Final/PinsPartDefs.lean
+          sha256sum LRSpectrumFull/Delta5/K5/Final/PinsPartDefs.lean | tee out/pinspartdefs.sha256
+          echo LRSpectrumFull.Delta5.K5.Final.PinsPartDefs > out/list-partdefs.txt
+          scripts/ci/build.sh out/list-partdefs.txt st5-partdefs
       - name: pack the compiled base
         run: tar czf out/st5-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/st5-base.tar.gz
       - uses: actions/upload-artifact@v4
@@ -188,7 +198,7 @@ jobs:
           done
           ls -l out/split
       - name: final, top, axioms of line ${{ inputs.line }}
-        run: STAGE=final scripts/ci/st5_line.sh "${{ inputs.line }}" ""
+        run: LINKPART="${{ inputs.linkpart }}" STAGE=final scripts/ci/st5_line.sh "${{ inputs.line }}" ""
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -201,4 +211,8 @@ jobs:
             out/st5/*/generated.sha256
             out/st5/*/n6gen.log
             out/st5/*/engine.log
+            out/link/*.tsv
+            out/link/axlink.txt
+            out/link/PinsPartDefs.regen.lean
+            out/link/*.log
           overwrite: true
