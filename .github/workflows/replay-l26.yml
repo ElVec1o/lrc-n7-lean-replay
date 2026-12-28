@@ -71,13 +71,17 @@ jobs:
       - name: axioms of cascOK_L26 and the line-483 theorem
         run: |
           cat > out/AxBase.lean <<'LEAN'
-          import LRSpectrumFull.Delta5.N7.M1.Gen.Core
+          import LRSpectrumFull.Delta5.N7.M1.Casc
+          import LRSpectrumFull.Delta5.K6.Fast3.GenST5.ST5L483_top
           #print axioms Delta5.N7acc.M1.Casc.cascOK_L26
           #print axioms Delta5.K6.Fast3.stL_line483
           LEAN
           LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"
           LEAN_PATH="$PWD/.lake/build/lib/lean:$LP" "$LEAN" -R . out/AxBase.lean 2>&1 | tee out/axioms-l26-base.txt
-          ! grep -q sorryAx out/axioms-l26-base.txt
+          test "$(grep -c "depends on axioms" out/axioms-l26-base.txt)" = 2
+          grep -q "cascOK_L26' depends on axioms" out/axioms-l26-base.txt
+          grep -q "stL_line483' depends on axioms" out/axioms-l26-base.txt
+          ! grep -Eq 'sorryAx|Unknown constant|error' out/axioms-l26-base.txt
       - run: |
           tar czf out/l26-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/l26-base.tar.gz
           mkdir -p out/bin && cp rust/wconv/target/release/wconv rust/m23gen/target/release/m23gen out/bin/
