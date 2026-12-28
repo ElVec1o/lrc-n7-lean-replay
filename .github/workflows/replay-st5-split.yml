@@ -111,7 +111,8 @@ jobs:
         with:
           name: st5gen-gen
           path: |
-            out/split/*.tgz
+            out/split/parts-*.tgz
+            out/split/gen-*.tgz
             out/st5/*/ledger.tsv
             out/st5/*/modules.tsv
             out/st5/*/axfinal.txt
@@ -157,7 +158,8 @@ jobs:
         with:
           name: st5part-${{ matrix.part }}
           path: |
-            out/split/*.tgz
+            out/split/parts-*.tgz
+            out/split/gen-*.tgz
             out/st5/*/ledger.tsv
             out/st5/*/modules.tsv
             out/st5/*/axfinal.txt
@@ -220,7 +222,8 @@ jobs:
         with:
           name: st5line-${{ inputs.line }}-final
           path: |
-            out/split/*.tgz
+            out/split/parts-*.tgz
+            out/split/gen-*.tgz
             out/st5/*/ledger.tsv
             out/st5/*/modules.tsv
             out/st5/*/axfinal.txt
