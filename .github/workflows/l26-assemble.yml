@@ -32,7 +32,7 @@ jobs:
           gh run download "${{ inputs.baserun }}" -n l26tools -D out/bin
           for r in $(echo "${{ inputs.runs }}" | tr ',' ' '); do gh run download "$r" -p 'l26-k*' -D "out/arts/$r"; done
           mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
-          chmod +x out/bin/m23gen
+          (cd rust/m23gen && cargo build --release 2>&1 | tail -1)   # the generator of this commit, not the one inside the base artifact
       - name: collect the stmt files (every cluster PASS, standard axioms)
         run: |
           python3 -I - <<'PY'
@@ -53,7 +53,7 @@ jobs:
       - name: generate the assembly and compile it
         run: |
           PAR="$(cat data/l26/lane_par.txt)"
-          out/bin/m23gen --assemble 1 --out . --par "$PAR" --stmts out/stmts | tee out/assemble.log
+          rust/m23gen/target/release/m23gen --assemble 1 --out . --par "$PAR" --stmts out/stmts | tee out/assemble.log
           grep -q 'ASSEMBLY OK' out/assemble.log
           ! grep -E 'sorry|native_decide|^axiom ' LRSpectrumFull/Delta5/N7/M1/Gen/Assembly.lean
           printf 'LRSpectrumFull.Delta5.N7.M1.Gen.Lane\nLRSpectrumFull.Delta5.N7.M1.Gen.Assembly\n' > out/asm.list

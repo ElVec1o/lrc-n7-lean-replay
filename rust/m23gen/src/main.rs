@@ -151,7 +151,7 @@ fn assemble_main(out: &str, roots_file: &str, stmt_dir: &str, par: &[u64; 5], hd
         let s = &v[i];
         let mut conj = String::from("trivial");
         for e in s.ext.iter().rev() { conj = format!("g_{}, {}", v[by_root[e]].tag, conj); }
-        writeln!(t, "  have g_{} := h_{} hC ⟨{}⟩", s.tag, s.tag, conj).unwrap();
+        if s.ext.is_empty() { writeln!(t, "  have g_{} := h_{} hC trivial", s.tag, s.tag).unwrap(); } else { writeln!(t, "  have g_{} := h_{} hC ⟨{}⟩", s.tag, s.tag, conj).unwrap(); }
     }
     let rt = &v[top[0]];
     let _ = hdrok;
