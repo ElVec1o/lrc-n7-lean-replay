@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-st7r-pilot: TIMED PILOT of the St7R Lean replay (reader of RH_DICT: renonce + witness dictionary + tokdef + linters off).  Four closed leaf items of the St7R certificate tree
+# (adc8c48c 1,569 nodes, d591c2e2 5,665, 252047b7 22,309, a945cbe5 50,588; certificate pieces in data/st7r_pilot, checked exact by the independent checker before) are converted, turned into a witness
+# dictionary and chunk modules, and kernel-checked (decide +kernel) against the compiled base.  Each item theorem is  item_good : CascOKOn hdrSt7R [0..6] -> Good PAR (GoalW hdrSt7R) T0
+# (the cascade facts are a HYPOTHESIS here).  Measures ms/node on the hosted runner, reuse, footprint.  A negative control (truncated token list) must fail with a kernel decide failure.
+# Nothing generated is stored in git.  Triggered ONLY by hand; max-parallel 3.  This pilot does NOT cover split items (kind-2 witnesses, item holes) nor the St7R assembly.
+name: replay-st7r-pilot
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "all | comma list of job names (adc8,d591,p252,a945,a945w3,adc8neg)"
+        type: string
+        default: "all"
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.jobs }}
+        run: python3 -I scripts/ci/st7r_plan.py "$SEL" | tee -a "$GITHUB_OUTPUT"
+
+  base:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources are clean
+        run: python3 scripts/ci/scan.py
+      - run: scripts/ci/setup.sh
+      - name: build the tools (wconv2, rhtools)
+        run: (cd rust/wconv2 && cargo build --release 2>&1 | tail -2)
+      - name: build the closure of RH3 / TokDef / WLeafRHdr (reader modules RH0..RH3, tokdef)
+        run: |
+          python3 scripts/ci/plan.py list st7r-base > out-list.txt; mkdir -p out; mv out-list.txt out/list-st7r-base.txt
+          wc -l out/list-st7r-base.txt
+          scripts/ci/build.sh out/list-st7r-base.txt st7r-base
+      - name: axioms of the reader soundness theorems, and the import cost of a chunk module
+        run: |
+          cat > out/AxBase.lean <<'LEAN'
+          import LRSpectrumFull.Delta5.N7.M1.RH.RH3
+          import LRSpectrumFull.Delta5.N7.M1.RH.TokDef
+          #print axioms Delta5.N7acc.M1.rdSoundW_dict
+          #print axioms Delta5.N7acc.M1.chunk_closedRHD
+          #print axioms Delta5.N7acc.M1.st7R_of_chunkRHD
+          LEAN
+          cat > out/Imp.lean <<'LEAN'
+          import Mathlib
+          import LRSpectrumFull.Delta5.N7.M1.RH.TokDef
+          import LRSpectrumFull.Delta5.N7.M1.M1D
+          import LRSpectrumFull.Delta5.N7.M1.RH.RH2
+          LEAN
+          LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"
+          LEAN_PATH="$PWD/.lake/build/lib/lean:$LP" "$LEAN" -R . out/AxBase.lean 2>&1 | tee out/axioms-st7r-base.txt
+          ! grep -qE "sorryAx|ofReduceBool|trustCompiler" out/axioms-st7r-base.txt
+          test "$(grep -c 'depends on axioms' out/axioms-st7r-base.txt)" = 3
+          for i in 1 2 3; do LEAN_PATH="$PWD/.lake/build/lib/lean:$LP" /usr/bin/time -f 'import_cost user %U sys %S wall %e maxrss_kb %M' "$LEAN" -R . out/Imp.lean 2>&1 | tail -1; done | tee out/import-cost.txt
+      - run: |
+          tar czf out/st7r-base.tar.gz -C .lake/build/lib/lean LRSpectrumFull && ls -l out/st7r-base.tar.gz
+          mkdir -p out/bin && cp rust/wconv2/target/release/wconv2 rust/wconv2/target/release/rhtools out/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st7rbase
+          path: out/st7r-base.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st7rtools
+          path: out/bin
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7rbase-ledger
+          path: |
+            out/ledger-*.tsv
+            out/axioms-*.txt
+            out/import-cost.txt
+          overwrite: true
+          retention-days: 30
+
+  replay:
+    needs: [plan, base]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rtools
+          path: out/bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rbase
+          path: out/base
+      - name: unpack tools and the compiled base
+        run: |
+          mkdir -p rust/wconv2/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; chmod +x rust/wconv2/target/release/*
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
+      - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, workers ${{ matrix.job.w }}, neg ${{ matrix.job.neg }})
+        run: scripts/ci/st7r_job.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7r-${{ matrix.job.name }}
+          path: |
+            out-job.log
+            out/st7r/${{ matrix.job.id }}/result.tsv
+            out/st7r/${{ matrix.job.id }}/stages.tsv
+            out/st7r/${{ matrix.job.id }}/axioms.txt
+            out/st7r/${{ matrix.job.id }}/conv.log
+            out/st7r/${{ matrix.job.id }}/mkmod.txt
+            out/st7r/${{ matrix.job.id }}/build.log
+            out/ledger-st7r-*.tsv
+          overwrite: true
+          retention-days: 30
+
+  summary:
+    needs: [plan, replay]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: st7r-*
+          path: out/arts
+      - name: results
+        run: |
+          for f in out/arts/st7r-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
+          { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
