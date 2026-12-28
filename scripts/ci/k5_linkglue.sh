@@ -37,7 +37,7 @@ LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"
 rc=0; LEAN_PATH="$PWD/.lake/build/lib/lean:$LP" "$LEAN" -R . out/link/AxGlue.lean < /dev/null > out/link/axglue.txt 2>&1 || rc=$?
 cat out/link/axglue.txt
 [ $rc = 0 ] || { echo "AXGLUE step failed"; exit 1; }
-for n in usedLines_covered usedLines_of_parts hK5_of_parts caseKs5_of_parts; do grep -q "AXGLUE thm Delta5.K5.Final.$n axioms=\[propext, Classical.choice, Quot.sound\]" out/link/axglue.txt || { echo "no clean axiom line for $n"; exit 1; }; done
+for n in usedLines_covered usedLines_of_parts hK5_of_parts caseKs5_of_parts; do grep -qE "AXGLUE thm Delta5.K5.Final.$n axioms=\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]\$" out/link/axglue.txt || { echo "no clean axiom line for $n"; exit 1; }; done
 ! grep -qE 'sorryAx|Unknown constant|error' out/link/axglue.txt || exit 1
 test "$(grep -c 'AXGLUE hyp ' out/link/axglue.txt)" = "$(wc -l < data/k5/linkparts.tsv | tr -d ' ')"
 echo "LINKGLUE PASS"
