@@ -36,7 +36,7 @@ on:
       layout:
         description: "module layout of a tile: split (ck_ kernel-check theorems in modules that import only MN64, cheap a_ theorems in assembly modules; keeps 4 lanes busy) | classic (one module chain)"
         type: string
-        default: "classic"
+        default: "split"
       seg:
         description: "minutes per segment"
         type: string

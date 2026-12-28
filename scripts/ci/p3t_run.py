@@ -15,7 +15,7 @@ import os, sys, re, time, subprocess, signal, json, shutil
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 os.chdir(ROOT)
 JOB = sys.argv[1]; IDS = [x for x in re.split(r'[,\s]+', sys.argv[2]) if x]
-LAYOUT = os.environ.get('LAYOUT', 'classic') or 'classic'; assert LAYOUT in ('classic', 'split'), LAYOUT
+LAYOUT = os.environ.get("LAYOUT", "split") or "split"; assert LAYOUT in ('classic', 'split'), LAYOUT
 LANES = int(os.environ.get('LANES', '4')); WINDOW = int(os.environ.get('WINDOW', '3'))
 LIMKB = int(os.environ.get('LIMKB', '3670016')); FILECH = os.environ.get('FILECH', '50')
 T0 = int(os.environ.get('JOB_T0', str(int(time.time()))))
