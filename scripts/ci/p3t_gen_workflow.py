@@ -11,7 +11,8 @@ H = '''# SPDX-License-Identifier: CC-BY-4.0
 # static data (TileData, Ch, Plan) of the plan and sweeps their axioms.
 # Persistence: each tile job is @N@ segments of `seg` minutes; after every segment out/p3t/<job> (finished rows, bridges, generated sources and oleans of the tiles in progress) is saved with
 # actions/cache (key p3t-RUNID-JOB-ATTEMPT-SEG; the previous key is deleted); a rerun of a failed job restores the newest one and continues at module granularity.
-# Inputs: mode = pilot | all | boxes ; boxes = explicit ids ; target = packed weight per job in M nodes ; lanes = lean processes per job.
+# Inputs: mode = pilot | all | boxes ; boxes = explicit ids ; target = packed weight per job in M nodes ; lanes = lean processes per job ; layout = split | classic (module layout, see
+# scripts/ci/layout/ and the patch of rust/k6/src/k6conv6.rs: env SPLIT=1; both layouts prove the same theorem set and are verified against the same checker hash).
 name: replay-p3
 on:
   workflow_dispatch:
@@ -32,6 +33,10 @@ on:
         description: "lean processes per job"
         type: string
         default: "4"
+      layout:
+        description: "module layout of a tile: split (ck_ kernel-check theorems in modules that import only MN64, cheap a_ theorems in assembly modules; keeps 4 lanes busy) | classic (one module chain)"
+        type: string
+        default: "classic"
       seg:
         description: "minutes per segment"
         type: string
@@ -45,7 +50,7 @@ on:
         type: string
         default: "0.02"
       maxpar:
-        description: "unused hint (max-parallel is fixed in the workflow file)"
+        description: "unused hint (max-parallel is fixed at 6 in the workflow file: LRC CI cap, see scripts/ci/CI_CAP.md)"
         type: string
         default: "20"
       static:
@@ -170,7 +175,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 6
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
@@ -214,6 +219,7 @@ S = '''      - name: segment @K@
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
+          LAYOUT: ${{ inputs.layout }}
           SEG_MIN: ${{ inputs.seg }}
           BUDGET_MIN: ${{ inputs.budget }}
           RATE0: ${{ inputs.rate0 }}
@@ -244,6 +250,7 @@ T = '''      - uses: actions/upload-artifact@v4
             out/p3t/*/ANOMALY
             out/p3t/*/deferred.txt
             out/p3t/*/paused
+            out/p3t/*/timings_*.tsv
           overwrite: true
           retention-days: 30
       - uses: actions/upload-artifact@v4

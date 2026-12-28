@@ -7,7 +7,7 @@ Per TILE box (data/p3/pieces.tsv):  hk6v | (hk6vchk) | k6conv6  ->  Lean chunk m
  must be inside {propext, Classical.choice, Quot.sound}.  Only the bridge olean, its log and one result row are kept; the chunk oleans are deleted.
 Nothing generated is stored in git.  State of a tile lives in out/p3t/JOB/<id>/ (src/ = generated Lean, lib/ = oleans, done/ = one marker per finished module);
 the workflow saves out/p3t/JOB to actions/cache after every segment, so a rerun continues at module granularity.
-Env: LANES (4), SEG_MIN (minutes after which no new task is started; script exits when running tasks end), BUDGET_MIN (job budget; a tile is not activated if it
+Env: LAYOUT (classic | split, default classic; split = SPLIT=1 for k6conv6: ck_ theorems in modules that import only MN64, a_ theorems in assembly modules P3T_<id>_A<k>, scheduled first), LANES (4), SEG_MIN (minutes after which no new task is started; script exits when running tasks end), BUDGET_MIN (job budget; a tile is not activated if it
 cannot finish), JOB_T0, LIMKB (anon gate per lean, default 3670016 = 3.5 GB), RATE0 (CPU s per node used before a tile has finished, default 0.02), WINDOW (active tiles, 3).
 Exit: 0 = segment ended (see out/p3t/JOB/paused) or job finished; 3 = anomaly (ANOMALY file); 5 = footprint gate; 6 = lean failure."""
 import os, sys, re, time, subprocess, signal, json, shutil
@@ -15,6 +15,7 @@ import os, sys, re, time, subprocess, signal, json, shutil
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 os.chdir(ROOT)
 JOB = sys.argv[1]; IDS = [x for x in re.split(r'[,\s]+', sys.argv[2]) if x]
+LAYOUT = os.environ.get('LAYOUT', 'classic') or 'classic'; assert LAYOUT in ('classic', 'split'), LAYOUT
 LANES = int(os.environ.get('LANES', '4')); WINDOW = int(os.environ.get('WINDOW', '3'))
 LIMKB = int(os.environ.get('LIMKB', '3670016')); FILECH = os.environ.get('FILECH', '50')
 T0 = int(os.environ.get('JOB_T0', str(int(time.time()))))
@@ -86,8 +87,8 @@ def start_gen(t):
     z1lo, z1hi, z2lo, z2hi = pieces[t.id][:4]
     g = os.path.join(t.src, GEN8)
     cmd = ('set -o pipefail; { env %s Z1LO=%s Z1HI=%s Z2LO=%s Z2HI=%s C0=%s ROOT3= %s/hk6v %s 2> %s/hk6v.err | tee >(env FRULE=new %s/hk6vchk %s > %s/chk.a 2> %s/chk.err) | '
-           'env L5LIST=%s STRICT=1 MN64=1 FILECH=%s %s/k6conv6 %s %s 100 20000 %s 2> %s/conv.err; r=$?; wait; exit $r; }') % (
-        POL, z1lo, z1hi, z2lo, z2hi, z2lo, K6, L5, t.dir, P3B, L5, t.dir, t.dir, L5, FILECH, K6, g, t.pfx, FILECH, t.dir)
+           'env L5LIST=%s STRICT=1 MN64=1 SPLIT=%s FILECH=%s %s/k6conv6 %s %s 100 20000 %s 2> %s/conv.err; r=$?; wait; exit $r; }') % (
+        POL, z1lo, z1hi, z2lo, z2hi, z2lo, K6, L5, t.dir, P3B, L5, t.dir, t.dir, L5, '1' if LAYOUT == 'split' else '0', FILECH, K6, g, t.pfx, FILECH, t.dir)
     t.state = 'gen'; spawn(cmd, 'gen', t, shell=True); log('gen start', t.id, 'nodes', t.nodes)
 
 def finish_gen(t, rc, wall):
@@ -125,7 +126,7 @@ def load_mods(t):
     t.final = t.pfx + '_final'; t.nmod = len(t.mods)
 
 def ready_mod(t):
-    for m in sorted((m for m in t.mods if m != t.final), key=lambda x: int(x.rsplit('_', 1)[1])):
+    for m in sorted((m for m in t.mods if m != t.final), key=lambda x: (0 if '_A' in x else 1, int(x.rsplit('_', 1)[1].lstrip('A')))):
         if t.isdone(m) or any(r['mod'] == m and r['tile'] is t for r in running): continue
         if all(t.isdone(x) for x in t.mods[m]): return m
     if t.final in t.mods and not t.isdone(t.final) and not any(r['mod'] == t.final and r['tile'] is t for r in running):
@@ -151,7 +152,7 @@ def finish_task(r, ru):
         anomaly(6 if rc != -9 or r['peak'] <= LIMKB else 5, '%s failed rc=%d tile %s module %s (peak anon %d MB)\n%s' % (r['kind'], rc, t.id, r['mod'], r['peak'] // 1024, open(os.path.join(t.dir, r['mod'] + '.log')).read()[-1500:]))
     t.cpu += cpu; t.leanwall += wall; t.peak = max(t.peak, r['peak'])
     if r['kind'] == 'mod':
-        open(os.path.join(t.dir, 'done', r['mod']), 'w').write('%.1f %.1f %d\n' % (wall, cpu, r['peak'] // 1024))
+        open(os.path.join(t.dir, 'done', r['mod']), 'w').write('%.1f %.1f %d %.1f %.1f\n' % (wall, cpu, r['peak'] // 1024, r['t0'], r['t0'] + wall))
         if sum(1 for m in t.mods if t.isdone(m)) % 25 == 0: log('tile', t.id, 'modules done', sum(1 for m in t.mods if t.isdone(m)), '/', t.nmod)
         if r['mod'] == t.final: start_bridge(t)
     else:
@@ -176,6 +177,8 @@ def finish_tile(t, axs):
     open(ROWS, 'a').write(row + '\n'); done_rows.add(t.id)
     if cpu > 0: measured.append(cpu / max(t.nodes, 1)); RATE = max(measured)
     log('TILE PASS', t.id, 'nodes', t.nodes, 'modules', t.nmod, 'cpu_s %.0f' % cpu, 'ms/node %.2f' % (1000 * cpu / t.nodes), 'axioms', axs)
+    with open(os.path.join(OUT, 'timings_%s.tsv' % t.id), 'w') as tf:     # per module: wall cpu peakMB t_start t_end (epoch s)
+        for m in sorted(os.listdir(os.path.join(t.dir, 'done'))): tf.write(m + '\t' + '\t'.join(open(os.path.join(t.dir, 'done', m)).read().split()) + '\n')
     shutil.rmtree(t.dir, ignore_errors=True); purge(t); t.state = 'done'
 
 def monitor():
