@@ -23,7 +23,7 @@ open Lean Elab Command in
     if ax.any (fun a => !ok.contains a) then throwError "AXGLUE FAIL {n}: {ax}"
   let ci ← liftCoreM (getConstInfo `Delta5.K5.Final.hK5_of_parts)
   let mut t := ci.type
-  let mut i := 0
+  let mut i : Nat := 0
   while t.isForall do
     let dom := t.bindingDomain!
     let nm : Name := (`Delta5.K5.Final).str s!"LP{i}"
