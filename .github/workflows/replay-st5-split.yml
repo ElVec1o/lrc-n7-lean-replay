@@ -15,6 +15,10 @@ on:
         description: "number of part jobs (list of indices 0..parts-1)"
         type: string
         default: "[0,1,2,3]"
+      maxpar:
+        description: "concurrent part jobs (account limit 20 hosted jobs across all repos; LRC cap 18 total, see scripts/ci/CI_CAP.md)"
+        type: string
+        default: "6"
       linkpart:
         description: "link part number (data/k5/linkparts.tsv) whose only line is `line`: the final job then also compiles PinsLinkP<k> and checks partOk<k> (empty: no link)"
         type: string
@@ -122,7 +126,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
       matrix:
         part: ${{ fromJSON(inputs.parts) }}
     steps:
@@ -199,6 +203,18 @@ jobs:
           ls -l out/split
       - name: final, top, axioms of line ${{ inputs.line }}
         run: LINKPART="${{ inputs.linkpart }}" STAGE=final scripts/ci/st5_line.sh "${{ inputs.line }}" ""
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.linkpart != ''
+        with:
+          name: link-p${{ inputs.linkpart }}
+          path: |
+            out/link/*.tsv
+            out/link/axlink.txt
+            out/link/PinsPartDefs.regen.lean
+            out/link/*.log
+            out/st5/*/ledger.tsv
+            out/st5/*/axfinal.txt
+          overwrite: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
