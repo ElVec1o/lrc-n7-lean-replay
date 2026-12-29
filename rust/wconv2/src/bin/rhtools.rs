@@ -133,7 +133,7 @@ fn mkmod(args: &[String]) {
     while let Some((i, k)) = st.pop() { if k < cs[i].holes.len() { st.push((i, k + 1)); st.push((by_id[&cs[i].holes[k]], 0)); } else { order.push(i); } }
     let nodes: u64 = cs.iter().map(|c| c.nodes).sum(); let totk: usize = cs.iter().map(|c| c.toks.len()).sum();
     let split: usize = std::env::var("SPLIT").ok().map(|x| x.parse().unwrap()).unwrap_or(usize::MAX);
-    let ngroups = (order.len() + split - 1) / split.min(order.len().max(1)).max(1);
+    let ngroups = order.len().div_ceil(split.max(1)).max(1);   // was (len+split-1)/min(split,len): one EMPTY extra module when split > len (found by the St7R recipe test, adc8 at SPLIT 200)
     let mut group_of: HashMap<u64, usize> = HashMap::new();
     for (pos, &i) in order.iter().enumerate() { group_of.insert(cs[i].id, if split == usize::MAX { 0 } else { pos / split }); }
     let rid = cs[roots[0]].id;
