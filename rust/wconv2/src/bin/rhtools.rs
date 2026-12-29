@@ -1,7 +1,7 @@
 // rhtools: RH_DICT glue in Rust (no Python at scale).
 //   rhtools evalmk DIR                       : DIR/entries.txt + DIR/par.txt -> DIR/DictEval.lean (reads entries.txt at runtime; prints "j FT n")
 //   rhtools mkdict DIR MOD SEED SH           : DIR/entries.txt + DIR/FT.txt + DIR/par.txt -> DIR/MOD.lean  (module RHDict.MOD; one Par per scope, salted literals, shards)
-//   rhtools mkmod  MODNAME DICTMOD OUT.lean file.qchunk ...   (env TOKDEF=1 -> tokdef, LINT0=1 -> linter.all false, EXPECT_ROOT=ID)
+//   rhtools mkmod  MODNAME DICTMOD OUT.lean file.qchunk ...   (env TOKDEF=1 -> tokdef, LINT0=1 -> linter.all false, EXPECT_ROOT=ID, NOPROF=1 -> no profiler options, HCHNIL=expr -> proof term for the empty hole list)
 //        : one Lean module, one theorem per chunk, children first; the root chunk gives `item_good`.
 use num_bigint::BigUint;
 use num_traits::Num;
@@ -149,7 +149,7 @@ fn mkmod(args: &[String]) {
             for h in &c.holes { let g = group_of[h]; if g != k && !deps.contains(&g) { deps.push(g); } }
             let td = if tokdef { format!("tokdef toks{} \"{}\"", n, c.toks.join(" ")) } else { format!("noncomputable def toks{} : List ℕ := [{}]", n, c.toks.iter().map(|t| format!("nat_lit {}", t)).collect::<Vec<_>>().join(", ")) };
             let hs = c.holes.iter().map(|h| format!("{}T0_{}", q(*h), h)).collect::<Vec<_>>().join(", ");
-            let mut hch = String::from("(fun T hT => by simp at hT)");
+            let mut hch = std::env::var("HCHNIL").unwrap_or_else(|_| String::from("(fun T hT => by simp at hT)"));
             for h in c.holes.iter().rev() { hch = format!("(List.forall_mem_cons.2 ⟨{}good_{} hC, {}⟩)", q(*h), h, hch); }
             if dm == "-" {
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRH4 hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
@@ -165,13 +165,11 @@ fn mkmod(args: &[String]) {
 import LRSpectrumFull.Delta5.N7.M1.RH.RH2
 {imp}{imps}/-! RH_DICT end-to-end module {mn}: {nch} chunks, {tot} tokens, {nd} nodes (of {nch_all} chunks, {nodes} nodes); reader {dm}. -/
 set_option Elab.async false
-set_option profiler true
-set_option profiler.threshold 1
-{lint}
+{prof}{lint}
 namespace RHE.{mn}
 open Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {opn}
 {pre}{body}{tail}end RHE.{mn}
-{pa}"#, tk = if tokdef { "import LRSpectrumFull.Delta5.N7.M1.RH.TokDef\n" } else { "" }, dm = dm, mn = mname(k), nch = nch, tot = tot, nd = nd, nch_all = cs.len(), nodes = nodes, lint = if lint0 { "set_option linter.all false" } else { "" }, body = body, tail = tail, pa = pa, imps = imps,
+{pa}"#, tk = if tokdef { "import LRSpectrumFull.Delta5.N7.M1.RH.TokDef\n" } else { "" }, dm = dm, mn = mname(k), nch = nch, tot = tot, nd = nd, nch_all = cs.len(), nodes = nodes, prof = if std::env::var("NOPROF").is_ok() { "" } else { "set_option profiler true\nset_option profiler.threshold 1\n" }, lint = if lint0 { "set_option linter.all false" } else { "" }, body = body, tail = tail, pa = pa, imps = imps,
           imp = if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if dm == "-" { String::new() } else { format!("RHDict.{}", dm) },
           pre = if dm == "-" { format!("def PAR : Par := mkPar {} {} {} {} {}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {} {} {} {} {} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\n\n", par0[0], par0[1], par0[2], par0[3], par0[4], par0[0], par0[1], par0[2], par0[3], par0[4]) } else { String::new() });
         let path = if split == usize::MAX { out.to_string() } else { format!("{}/{}.lean", outdir.display(), mname(k)) };
