@@ -11,6 +11,8 @@ for it in ('adc8', 'd591', 'p252', 'a945'):
     J.append(c(it + '_base', it, 3, 40, 0, 0)); J.append(c(it + '_fast', it, 4, 200, 1, 1))
 J += [c('a945_w4', 'a945', 4, 40, 0, 0), c('a945_w4s200', 'a945', 4, 200, 0, 0), c('a945_w4s200t', 'a945', 4, 200, 1, 0),
       c('adc8_fastneg', 'adc8', 4, 200, 1, 1, 1), c('adc8_baseneg', 'adc8', 3, 40, 0, 0, 1)]
+# mid-size module sweep (ST7R_MIDSIZE): a945 at SPLIT 60/100/133 (4 workers), w3 at SPLIT 100, plus the two adc8 fast cells re-run after the mkmod fix
+J += [c('a945_w4s60', 'a945', 4, 60, 0, 0), c('a945_w4s100', 'a945', 4, 100, 0, 0), c('a945_w4s133', 'a945', 4, 133, 0, 0), c('a945_w3s100', 'a945', 3, 100, 0, 0)]
 sel = sys.argv[1] if len(sys.argv) > 1 else 'all'
 js = J if sel == 'all' else [j for j in J if j['name'] in sel.split(',')]
 assert js, 'no job selected'
