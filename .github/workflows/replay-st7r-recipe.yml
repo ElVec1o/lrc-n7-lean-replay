@@ -109,9 +109,10 @@ jobs:
           SPLITN: ${{ matrix.job.sp }}
           TERMPF: ${{ matrix.job.tp }}
           NOPROF: ${{ matrix.job.np }}
+        shell: bash
         run: |
           date -u +"job_start %FT%TZ"
-          /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' scripts/ci/st7r_job2.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
+          /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_job2.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -131,6 +132,7 @@ jobs:
             out/peak-st7r-*.txt
             out/ledger-st7r-*.tsv
           overwrite: true
+          if-no-files-found: error
           retention-days: 30
 
   summary:
