@@ -10,7 +10,7 @@ H = '''# SPDX-License-Identifier: CC-BY-4.0
 # The Fast3 walker closure (through PQTable) plus V64, MN64, TileNode is built once in job `base` and shared as an artifact; job `static` (input static=yes) builds the generated
 # static data (TileData, Ch, Plan) of the plan and sweeps their axioms.
 # Persistence: each tile job is @N@ segments of `seg` minutes; after every segment out/p3t/<job> (finished rows, bridges, generated sources and oleans of the tiles in progress) is saved with
-# actions/cache (key p3t-RUNID-JOB-ATTEMPT-SEG; the previous key is deleted); a rerun of a failed job restores the newest one and continues at module granularity.
+# actions/cache (key p3t-JOB-IDS-INPUTHASH-RUNID-ATTEMPT-SEG, see scripts/ci/p3t_key.sh; the previous key is deleted, at segment 1 the keys of earlier runs of the same tag too); a rerun of a failed job AND a later dispatch of the same tile(s) restores the newest state and continues at module granularity.
 # Inputs: mode = pilot | all | boxes ; boxes = explicit ids ; target = packed weight per job in M nodes ; lanes = lean processes per job ; layout = split | classic (module layout, see
 # scripts/ci/layout/ and the patch of rust/k6/src/k6conv6.rs: env SPLIT=1; both layouts prove the same theorem set and are verified against the same checker hash).
 name: replay-p3
@@ -53,6 +53,10 @@ on:
         description: "unused hint (max-parallel is fixed at 6 in the workflow file: LRC CI cap, see scripts/ci/CI_CAP.md)"
         type: string
         default: "20"
+      maxseg:
+        description: "run only the first N segments (test of the cross-run resume path; default 6 = all)"
+        type: string
+        default: "6"
       static:
         description: "also run job static (generated static data of the plan)"
         type: string
@@ -185,6 +189,7 @@ jobs:
         run: |
           J='${{ matrix.job }}'
           echo "n=${J%%:*}" >> "$GITHUB_OUTPUT"
+          echo "tag=$(scripts/ci/p3t_key.sh "$J" '${{ inputs.layout }}')" >> "$GITHUB_OUTPUT"
           echo "JOB_T0=$(date +%s)" >> "$GITHUB_ENV"
       - run: scripts/ci/setup.sh
       - uses: actions/download-artifact@v4
@@ -212,10 +217,11 @@ jobs:
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-none
-          restore-keys: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-
+          key: ${{ steps.nm.outputs.tag }}-none
+          restore-keys: ${{ steps.nm.outputs.tag }}-
 '''
 S = '''      - name: segment @K@
+        if: ${{ fromJSON(inputs.maxseg) >= @K@ }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -227,18 +233,20 @@ S = '''      - name: segment @K@
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment @K@
+        if: ${{ fromJSON(inputs.maxseg) >= @K@ }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-@KK@
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-@KK@
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= @K@ }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-@PP@" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-@PP@" -R "${{ github.repository }}" || true
 '''
 T = '''      - uses: actions/upload-artifact@v4
         if: always()
@@ -288,7 +296,10 @@ T = '''      - uses: actions/upload-artifact@v4
             out/deferred-all.txt
           overwrite: true
 '''
+S1 = S.replace('        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-@PP@" -R "${{ github.repository }}" || true\n',
+ '        run: |\n          gh cache list -R "${{ github.repository }}" --key "${{ steps.nm.outputs.tag }}-" -L 100 --json key --jq ".[].key" | grep -v "^${{ steps.nm.outputs.tag }}-${{ github.run_id }}-" | while read -r k; do gh cache delete "$k" -R "${{ github.repository }}" || true; done || true\n')
+assert S1 != S
 out = H.replace('@N@', str(n))
-for k in range(1, n + 1): out += S.replace('@K@', str(k)).replace('@KK@', '%02d' % k).replace('@PP@', '%02d' % (k - 1))
+for k in range(1, n + 1): out += (S1 if k == 1 else S).replace('@K@', str(k)).replace('@KK@', '%02d' % k).replace('@PP@', '%02d' % (k - 1))
 out += T
 open('.github/workflows/replay-p3.yml', 'w').write(out)

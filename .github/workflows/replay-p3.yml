@@ -6,7 +6,7 @@
 # The Fast3 walker closure (through PQTable) plus V64, MN64, TileNode is built once in job `base` and shared as an artifact; job `static` (input static=yes) builds the generated
 # static data (TileData, Ch, Plan) of the plan and sweeps their axioms.
 # Persistence: each tile job is 6 segments of `seg` minutes; after every segment out/p3t/<job> (finished rows, bridges, generated sources and oleans of the tiles in progress) is saved with
-# actions/cache (key p3t-RUNID-JOB-ATTEMPT-SEG; the previous key is deleted); a rerun of a failed job restores the newest one and continues at module granularity.
+# actions/cache (key p3t-JOB-IDS-INPUTHASH-RUNID-ATTEMPT-SEG, see scripts/ci/p3t_key.sh; the previous key is deleted, at segment 1 the keys of earlier runs of the same tag too); a rerun of a failed job AND a later dispatch of the same tile(s) restores the newest state and continues at module granularity.
 # Inputs: mode = pilot | all | boxes ; boxes = explicit ids ; target = packed weight per job in M nodes ; lanes = lean processes per job ; layout = split | classic (module layout, see
 # scripts/ci/layout/ and the patch of rust/k6/src/k6conv6.rs: env SPLIT=1; both layouts prove the same theorem set and are verified against the same checker hash).
 name: replay-p3
@@ -49,6 +49,10 @@ on:
         description: "unused hint (max-parallel is fixed at 6 in the workflow file: LRC CI cap, see scripts/ci/CI_CAP.md)"
         type: string
         default: "20"
+      maxseg:
+        description: "run only the first N segments (test of the cross-run resume path; default 6 = all)"
+        type: string
+        default: "6"
       static:
         description: "also run job static (generated static data of the plan)"
         type: string
@@ -181,6 +185,7 @@ jobs:
         run: |
           J='${{ matrix.job }}'
           echo "n=${J%%:*}" >> "$GITHUB_OUTPUT"
+          echo "tag=$(scripts/ci/p3t_key.sh "$J" '${{ inputs.layout }}')" >> "$GITHUB_OUTPUT"
           echo "JOB_T0=$(date +%s)" >> "$GITHUB_ENV"
       - run: scripts/ci/setup.sh
       - uses: actions/download-artifact@v4
@@ -208,9 +213,10 @@ jobs:
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-none
-          restore-keys: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-
+          key: ${{ steps.nm.outputs.tag }}-none
+          restore-keys: ${{ steps.nm.outputs.tag }}-
       - name: segment 1
+        if: ${{ fromJSON(inputs.maxseg) >= 1 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -222,19 +228,23 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 1
+        if: ${{ fromJSON(inputs.maxseg) >= 1 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-01
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-01
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 1 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-00" -R "${{ github.repository }}" || true
+        run: |
+          gh cache list -R "${{ github.repository }}" --key "${{ steps.nm.outputs.tag }}-" -L 100 --json key --jq ".[].key" | grep -v "^${{ steps.nm.outputs.tag }}-${{ github.run_id }}-" | while read -r k; do gh cache delete "$k" -R "${{ github.repository }}" || true; done || true
       - name: segment 2
+        if: ${{ fromJSON(inputs.maxseg) >= 2 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -246,19 +256,22 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 2
+        if: ${{ fromJSON(inputs.maxseg) >= 2 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-02
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-02
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 2 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-01" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-01" -R "${{ github.repository }}" || true
       - name: segment 3
+        if: ${{ fromJSON(inputs.maxseg) >= 3 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -270,19 +283,22 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 3
+        if: ${{ fromJSON(inputs.maxseg) >= 3 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-03
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-03
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 3 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-02" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-02" -R "${{ github.repository }}" || true
       - name: segment 4
+        if: ${{ fromJSON(inputs.maxseg) >= 4 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -294,19 +310,22 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 4
+        if: ${{ fromJSON(inputs.maxseg) >= 4 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-04
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-04
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 4 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-03" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-03" -R "${{ github.repository }}" || true
       - name: segment 5
+        if: ${{ fromJSON(inputs.maxseg) >= 5 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -318,19 +337,22 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 5
+        if: ${{ fromJSON(inputs.maxseg) >= 5 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-05
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-05
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 5 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-04" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-04" -R "${{ github.repository }}" || true
       - name: segment 6
+        if: ${{ fromJSON(inputs.maxseg) >= 6 }}
         timeout-minutes: 150
         env:
           LANES: ${{ inputs.lanes }}
@@ -342,18 +364,20 @@ jobs:
           J='${{ matrix.job }}'
           python3 -I scripts/ci/p3t_run.py "${J%%:*}" "${J#*:}"
       - name: save state after segment 6
+        if: ${{ fromJSON(inputs.maxseg) >= 6 }}
         uses: actions/cache/save@v4
         with:
           path: |
             out/p3t/${{ steps.nm.outputs.n }}
             .lake/build/lib/lean/LRSpectrumFull/Delta5/K6/Fast3/Gen8
             .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/P3/Br
-          key: p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-06
+          key: ${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-06
       - name: delete the previous state key
+        if: ${{ fromJSON(inputs.maxseg) >= 6 }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "p3t-${{ github.run_id }}-${{ steps.nm.outputs.n }}-${{ github.run_attempt }}-05" -R "${{ github.repository }}" || true
+        run: gh cache delete "${{ steps.nm.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}-05" -R "${{ github.repository }}" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
