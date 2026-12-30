@@ -1,0 +1,236 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-s7: cluster replay of the exact certificate of St(6; L22s7) (S7: 12,014,571 nodes, 3,482,412 chunks, 250 clusters of at most 26,000 chunks; data/s7r) with the SPLIT module layout
+# (SPLIT_S7, 2026-12-31).  Same pipeline as replay-l26 (wconv -> m23gen -> par_build), header hdrS7 (LRSpectrumFull/Delta5/N7/M1/S7/HdrS7.lean, hand-written), no generated source stored.
+# stage=test     : ONE small piece (default b6c836af840c5f20, 9,655 nodes, 3,021 chunks, kind-2 share 18.7 percent, certificate regenerated here by the engine, digest-checked), replayed in each layout of `layouts`
+#                  in the same run (one job per layout); the summary job compares declaration names, statement hash, axioms and prints the timing ratios.  Cost about 0.4 slot-h per layout.
+# stage=clusters : the real replay (cluster selection like replay-l26, tree from an s7-tree run, base from a replay-l26 run); NOT YET RUN.  Conditional like replay-l26 (cluster statements with external hypotheses).
+name: replay-s7
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "test | clusters"
+        type: string
+        default: "test"
+      layouts:
+        description: "stage test: comma list of classic,split"
+        type: string
+        default: "classic,split"
+      piece:
+        description: "stage test: id:chunks:digest of the piece (digest = wconv piece digest)"
+        type: string
+        default: "b6c836af840c5f20:3021:8e1b60f347f98e36"
+      baserun:
+        description: "replay-l26 run id whose artifact l26base is still available (52285319174, expires 2027-01-11)"
+        type: string
+        default: "52285319174"
+      treerun:
+        description: "stage clusters: s7-tree run id (artifacts s7tree, s7roots)"
+        type: string
+        default: ""
+      jobs:
+        description: "stage clusters: all | comma list | hN | hN-M (scripts/ci/l26_matrix.py with PLAN=data/s7r/plan.tsv)"
+        type: string
+        default: "h1"
+      layout:
+        description: "stage clusters: split | classic"
+        type: string
+        default: "split"
+      workers:
+        description: "lean processes per job"
+        type: string
+        default: "3"
+      maxpar:
+        description: "stage clusters: concurrent cluster jobs (LRC cap, scripts/ci/CI_CAP.md)"
+        type: string
+        default: "6"
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      legs: ${{ steps.m.outputs.legs }}
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          STAGE: ${{ inputs.stage }}
+          LAYOUTS: ${{ inputs.layouts }}
+          SEL: ${{ inputs.jobs }}
+        run: |
+          if [ "$STAGE" = test ]; then
+            python3 -I -c "import json,sys; print('legs=' + json.dumps([dict(layout=x.strip()) for x in sys.argv[1].split(',') if x.strip()])); print('jobs=[]'); print('n=0')" "$LAYOUTS" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo 'legs=[]' >> "$GITHUB_OUTPUT"
+            PLAN=data/s7r/plan.tsv python3 -I scripts/ci/l26_matrix.py "$SEL" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: build wconv, m23gen, n6c9d from this commit
+        run: |
+          for c in wconv m23gen n6c9d; do (cd rust/$c && cargo build --release 2>&1 | tail -2); done
+          mkdir -p out/bin && cp rust/wconv/target/release/wconv rust/m23gen/target/release/m23gen rust/n6c9d/target/release/n6c9d out/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s7tools
+          path: out/bin
+          retention-days: 14
+
+  test:
+    if: ${{ inputs.stage == 'test' }}
+    needs: [plan, tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        leg: ${{ fromJSON(needs.plan.outputs.legs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: s7tools
+          path: out/bin
+      - name: unpack tools and the compiled base (St(5) base + M1 closure of replay-l26)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for c in wconv m23gen n6c9d; do mkdir -p rust/$c/target/release; cp out/bin/$c rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p out/base; gh run download "${{ inputs.baserun }}" -n l26base -D out/base
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
+      - name: regenerate the piece with the engine (exact certificate, byte-identical across platforms on 12 of 264 pieces)
+        run: |
+          IFS=: read -r pid nch dig <<< "${{ inputs.piece }}"
+          tar -tf data/s7/items.tar | grep -q "^$pid.item\$"   # the piece is an item of the certified tree
+          echo "$pid" > data/s7/shards/shard_X.txt
+          bash scripts/ci/s7_shard.sh X out/s7/X 900 4 2>&1 | tail -3
+          grep "^$pid " out/s7/X/done.log | cut -c1-120
+          mkdir -p out/s7test
+          printf '%s\t0\t%s\t%s\tkT\n' "$pid" "$nch" "$nch" > out/s7test/cover.tsv
+          : > out/s7test/roots.tsv
+          printf 'kT\t%s\t0\t%s\t0\t1\t-\n' "$pid" "$nch" > out/s7test/clusters.tsv
+          cp data/s7r/lane_par.txt out/s7test/lane_par.txt
+      - name: replay, layout ${{ matrix.leg.layout }}
+        run: |
+          IFS=: read -r pid nch dig <<< "${{ inputs.piece }}"
+          TREE=out/s7/X DATA=out/s7test LAYOUT=${{ matrix.leg.layout }} scripts/ci/s7r_job.sh kT "$pid:0:$nch:$nch:$dig" "${{ inputs.workers }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s7test-${{ matrix.leg.layout }}
+          path: |
+            out/m23/kT/result.tsv
+            out/m23/kT/ledger.tsv
+            out/m23/kT/ledger-modules.tsv
+            out/m23/kT/axioms.txt
+            out/m23/kT/names.txt
+            out/m23/kT/stmt-*.tsv
+            out/m23/kT/gen.log
+            out/m23/kT/build.log
+            out/m23/kT/conv-*.log
+            out/m23/kT/times
+            out/m23/kT/modules.list
+          overwrite: true
+          retention-days: 30
+
+  summary:
+    if: ${{ inputs.stage == 'test' && always() }}
+    needs: [test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: s7test-*
+          path: out/arts
+      - name: compare the layouts
+        run: |
+          python3 -I - <<'PY' | tee out-summary.txt
+          import glob, os
+          rows = {}
+          for d in sorted(glob.glob('out/arts/s7test-*')):
+              lay = os.path.basename(d)[7:]
+              r = [l.rstrip('\n').split('\t') for l in open(d + '/result.tsv')]
+              rows[lay] = dict(zip(r[0], r[1]))
+              print(lay, r[1])
+          print('columns:', '\t'.join(r[0]))
+          if len(rows) == 2:
+              a, b = rows['classic'], rows['split']
+              for k in ('names_sha16', 'stmt_t0_sha16', 'nodes'): print(k, 'IDENTICAL' if a[k] == b[k] else 'DIFFERENT', a[k], b[k])
+              for k in ('axioms',):
+                  x = open('out/arts/s7test-classic/axioms.txt').read(); y = open('out/arts/s7test-split/axioms.txt').read()
+                  print('axioms', 'IDENTICAL' if x == y else 'DIFFERENT'); print(x.strip())
+              print('ratio lean_wall classic/split %.2f' % (float(a['lean_wall_s']) / float(b['lean_wall_s'])))
+              print('ratio sum_cpu    classic/split %.2f' % (float(a['sum_cpu_s']) / float(b['sum_cpu_s'])))
+          PY
+          { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  replay:
+    if: ${{ inputs.stage == 'clusters' }}
+    needs: [plan, tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: s7tools
+          path: out/bin
+      - name: unpack tools, the compiled base and the S7 tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for c in wconv m23gen; do mkdir -p rust/$c/target/release; cp out/bin/$c rust/$c/target/release/$c; chmod +x rust/$c/target/release/$c; done
+          mkdir -p out/base out/tree; gh run download "${{ inputs.baserun }}" -n l26base -D out/base
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
+          gh run download "${{ inputs.treerun }}" -n s7tree -D out/tree
+          gh run download "${{ inputs.treerun }}" -n s7roots -D out/tree
+          tar xJf out/tree/s7tree.tar.xz -C out/tree; cp out/tree/roots.tsv data/s7r/roots.tsv
+      - name: restore the compiled modules of an earlier attempt of this run (failure recovery)
+        uses: actions/cache/restore@v4
+        with:
+          path: .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/Gen
+          key: s7r-${{ matrix.job.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: s7r-${{ matrix.job.id }}-${{ github.run_id }}-
+      - name: replay cluster ${{ matrix.job.id }}
+        timeout-minutes: 335
+        env:
+          SEGS: ${{ matrix.job.segs }}
+        run: TREE=out/tree/S7 DATA=data/s7r LAYOUT=${{ inputs.layout }} scripts/ci/s7r_job.sh "${{ matrix.job.id }}" "$SEGS" "${{ inputs.workers }}"
+      - name: save the compiled modules (only after a failure)
+        if: failure() || cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/Gen
+          key: s7r-${{ matrix.job.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s7-${{ matrix.job.id }}
+          path: |
+            out/m23/${{ matrix.job.id }}/ledger.tsv
+            out/m23/${{ matrix.job.id }}/ledger-modules.tsv
+            out/m23/${{ matrix.job.id }}/result.tsv
+            out/m23/${{ matrix.job.id }}/stmt-*.tsv
+            out/m23/${{ matrix.job.id }}/axioms.txt
+            out/m23/${{ matrix.job.id }}/gen.log
+            out/m23/${{ matrix.job.id }}/build.log
+            out/m23/${{ matrix.job.id }}/conv-*.log
+          overwrite: true
+          retention-days: 30

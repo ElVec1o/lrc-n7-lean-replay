@@ -4,7 +4,7 @@ SEL: `all` | comma list of clusters (k054,k021) | `hN` (clusters of height N: 1 
 import sys, os, json, re
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 rows = {}
-for l in open(os.path.join(ROOT, 'data/l26/plan.tsv')):
+for l in open(os.path.join(ROOT, os.environ.get('PLAN', 'data/l26/plan.tsv'))):   # PLAN=data/s7r/plan.tsv for replay-s7
     f = l.rstrip('\n').split('\t'); rows[f[0]] = dict(id=f[0], chunks=int(f[1]), segs=f[3], kids=[x for x in f[4].split(',') if x != '-'])
 h = {}
 def H(k):

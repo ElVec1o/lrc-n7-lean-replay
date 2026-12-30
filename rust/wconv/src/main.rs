@@ -687,6 +687,7 @@ fn read_wit(st: &St, rd: &mut Rd) -> Result<(Vec<F>, Vec<i128>, Option<Parts0>),
         parts = Some(Parts0 { val, lows, ups, jf });
     } else if kind == 2 {
         let lid = rd2.u()? as usize; let _mask = rd2.u()?; let pw = rd2.u()?;
+        if lid < 32 { LIDUSE.lock().unwrap()[lid] += 1; }
         let (f, ent) = &st.lists[lid]; let k = n - 1 - *f;
         toks.push(lid as i128);
         for e in 0..ent.len() { toks.push(((pw >> (6 * e)) & 63) as i128); }
@@ -726,6 +727,7 @@ fn rows_hash(rows: &Vec<F>) -> u64 { let mut h: u64 = 0xcbf29ce484222325; for r 
 static CH_N11: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PARFIX: Mutex<Option<[u64; 5]>> = Mutex::new(None);
 static PARMAX: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+static LIDUSE: Mutex<[u64; 32]> = Mutex::new([0; 32]);   // kind-2 leaves per cascade list id (the used-id set U of the statement)
 static MAXC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MAXM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn track(f: &F) { let mut m = 0u64; for t in 0..=NVMAX { let a = f[t].unsigned_abs(); m = m.max(a.min(u64::MAX as u128) as u64); } MAXC.fetch_max(m, std::sync::atomic::Ordering::Relaxed); }
@@ -996,6 +998,7 @@ fn main() {
     let c = &gx.cs;
     println!("pieces {} budget {} sw {} chunks {} total_tokens {} max_chunk_tokens {} literal_row_ints {} errors {} secs {:.1} noexact_fails {}", ids.len(), budget, sw, tot_chunks, tot_toks, max_toks, tot_rows_lit, gx.errs, secs, NOEXACT_FAILS.load(std::sync::atomic::Ordering::Relaxed));
     println!("PARMAX {:?}", *PARMAX.lock().unwrap());
+    { let lu = LIDUSE.lock().unwrap(); let l: Vec<String> = (0..32).filter(|i| lu[*i] > 0).map(|i| format!("{}:{}", i, lu[i])).collect(); println!("LIDS {}", l.join(" ")); }
     println!("nodes {} k0 {} k2 {} cuts {} dead {} close1 {} close2 {} holes_item {} holes_chunk {} avg_rows_at_node {:.1}", c.nodes, c.k0, c.k2, c.cuts, c.dead, c.close1, c.close2, c.holes_item, c.holes_chunk, c.rows_sum as f64 / c.nodes.max(1) as f64);
     println!("wit_toks {} cut_toks {} leaf_toks {} cert_toks(dead) {} leaf_certs {} leaf_cert_nnz {} sw_nodes {} sw_fail {} dmax {} d_gt_2^62 {}", c.wit_toks, c.cut_toks, c.leaf_toks, c.cert_toks, c.certs, c.nnz, c.sw_nodes, c.sw_fail, c.d_max, c.d_big);
     println!("lp: cold {} warm {} pivots_cold {} pivots_warm {} facts {}", gx.stats.n_cold, gx.stats.n_warm, gx.stats.piv_cold, gx.stats.piv_warm, gx.stats.facts);
