@@ -10,6 +10,10 @@ on:
         description: "run id of a finished replay-k5 run with box, pf and gen artifacts (same repository)"
         type: string
         default: "52123992506"
+      keptrun:
+        description: "optional: run id of an earlier k5-link-glue run whose artifact k5-inputs-<k5run> (90 days) replaces the expired replay-k5 artifacts"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -22,26 +26,37 @@ jobs:
       - uses: actions/checkout@v4
       - run: scripts/ci/setup.sh
       - uses: actions/download-artifact@v4
+        if: inputs.keptrun == ''
         with:
           name: k5base
           path: out/base
           run-id: ${{ inputs.k5run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        if: inputs.keptrun == ''
         with:
           pattern: gen-*
           path: out/gen
           run-id: ${{ inputs.k5run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        if: inputs.keptrun == ''
         with:
           pattern: ol-*
           path: out/ol
           run-id: ${{ inputs.k5run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.keptrun != ''
+        with:
+          name: k5-inputs-${{ inputs.k5run }}
+          path: out
+          run-id: ${{ inputs.keptrun }}
+          github-token: ${{ github.token }}
       - name: keep the K5 inputs (90 days)
         run: du -sh out/base out/gen out/ol
       - uses: actions/upload-artifact@v4
+        if: inputs.keptrun == ''
         with:
           name: k5-inputs-${{ inputs.k5run }}
           path: |
