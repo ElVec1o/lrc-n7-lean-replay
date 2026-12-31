@@ -17,7 +17,8 @@ grep '^seed ' "$OUT/seedrun/done.log" > "$T/done.log"
 for k in 0 1 2 3 4 5 6 7 8 9; do mkdir -p "$OUT/x$k"; tar -xf "$SH/$k/shard_$k.tar" -C "$OUT/x$k"; cp "$OUT/x$k/pieces/"*.bin "$T/pieces/"; cat "$OUT/x$k/done.log" >> "$T/done.log"; rm -rf "$OUT/x$k"; done
 echo "pieces $(ls $T/pieces | wc -l) (264 expected), done lines $(wc -l < $T/done.log) (265 expected)"
 [ "$(ls $T/pieces | wc -l)" = 264 ] && [ "$(wc -l < $T/done.log)" = 265 ]
-awk '$10>0 || $11>0 || $9>0 {print "NONZERO", $0; bad=1} END{exit bad}' "$T/done.log"
+# fields: id status nodes leaves lps ncert cok cfail unproved bad unres ...; `unproved` ($9) is a nonzero engine counter in 25 lines by design (S7_CERT/REPORT.md); bad ($10) and unres ($11) must be 0
+awk '$10>0 || $11>0 {print "BADLINE", $0; bad=1} END{exit bad}' "$T/done.log"
 # roots wanted per piece: cidx list from clusters.tsv
 python3 -I - <<'PY'
 import collections

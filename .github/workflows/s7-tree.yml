@@ -29,6 +29,7 @@ jobs:
           for k in 0 1 2 3 4 5 6 7 8 9; do mkdir -p out/sh/$k; gh run download "${{ inputs.certrun }}" -n s7shard-$k -D out/sh/$k; done
           ls -l out/sh/*/shard_*.tar | head -12
       - name: assemble, digest-check, roots, lids
+        shell: bash
         run: bash scripts/ci/s7r_tree.sh out/sh out/s7r 2>&1 | tee out/s7r_tree.log | tail -40
       - name: pack
         if: always()
