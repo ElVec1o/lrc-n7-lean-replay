@@ -87,6 +87,8 @@ fn pack_tokens(toks: &Vec<String>, fname: &str) -> String {
 }
 
 
+/// --asm-profile NAME|LISTTERM|HYPS|CASC|IMPORT (assembly only; default = L26 profile): theorem name, the St list term, hypothesis binders, the cascade proof term, extra import
+static ASMP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 static HDRMOD: std::sync::OnceLock<String> = std::sync::OnceLock::new();   // --hdrmod MODULE: extra import of the module that defines the header `hdr` (and `hdrok`) when it is not hdrSt6
 fn lane_text(par: &[u64; 5], hdr: &str, uu: &str, ns: &str, tag: &str) -> String {
     let hm = HDRMOD.get().map(|m| if m.is_empty() { String::new() } else { format!("import {}\n", m) }).unwrap_or_default();
@@ -143,12 +145,15 @@ fn assemble_main(out: &str, roots_file: &str, stmt_dir: &str, par: &[u64; 5], hd
     }
     for i in 0..v.len() { visit(i, &v, &by_root, &mut done, &mut order, 0); }
     let mut t = String::new();
-    writeln!(t, "import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.Casc\nimport LRSpectrumFull.Delta5.N7.M1.Gen.Lane\n\nset_option Elab.async false\n\nnamespace {}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 Delta5.N7acc.M1.Casc\n", ns).unwrap();
+    let ai = ASMP.get().map(|x| if x[4].is_empty() { String::new() } else { format!("import {}\n", x[4]) }).unwrap_or_default();
+    writeln!(t, "import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.Casc\n{}import LRSpectrumFull.Delta5.N7.M1.Gen.Lane\n\nset_option Elab.async false\n\nnamespace {}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 Delta5.N7acc.M1.Casc\n", ai, ns).unwrap();
     writeln!(t, "/-! ASSEMBLY (CI, conditional): `{}` cluster statements, each proved by its own CI job (kernel-checked chunk theorems below it); the statements below are copied verbatim from the job files. -/\n", v.len()).unwrap();
     for s in &v { writeln!(t, "{}", s.text).unwrap(); }
-    writeln!(t, "\ntheorem root_ok : rootOKB {hdr} [] pG (nat_lit {t0}) {rows} = true := by decide +kernel\ntheorem wins_ok : {hdr}.wins = winsOf Delta5.K7.L26 := by decide +kernel", hdr = hdr, t0 = v[top[0]].t0, rows = v[top[0]].rows).unwrap();
+    let ap: Vec<String> = ASMP.get().cloned().unwrap_or_else(|| vec!["St6_L26_of_clusters".into(), "Delta5.K7.L26".into(), "(h208 : Ln208) (h5 : Ln5) (h527 : Ln527)".into(), "cascOK_L26 h208 h5 h527".into(), "".into()]);
+    let (a_name, a_list, a_hyps, a_casc) = (&ap[0], &ap[1], &ap[2], &ap[3]);
+    writeln!(t, "\ntheorem root_ok : rootOKB {hdr} [] pG (nat_lit {t0}) {rows} = true := by decide +kernel\ntheorem wins_ok : {hdr}.wins = winsOf {al} := by decide +kernel", hdr = hdr, t0 = v[top[0]].t0, rows = v[top[0]].rows, al = a_list).unwrap();
     let hyps: Vec<String> = order.iter().map(|&i| format!("(h_{} : Stmt_{})", v[i].tag, v[i].tag)).collect();
-    writeln!(t, "\nset_option maxRecDepth 100000 in\ntheorem St6_L26_of_clusters (h208 : Ln208) (h5 : Ln5) (h527 : Ln527)\n    {} : Delta5.K7.St 6 Delta5.K7.L26 := by\n  have hC := cascOK_L26 h208 h5 h527", hyps.join("\n    ")).unwrap();
+    writeln!(t, "\nset_option maxRecDepth 100000 in\ntheorem {} {}\n    {} : Delta5.K7.St 6 {} := by\n  have hC := {}", a_name, a_hyps, hyps.join("\n    "), a_list, a_casc).unwrap();
     for &i in &order {
         let s = &v[i];
         let mut conj = String::from("trivial");
@@ -157,7 +162,7 @@ fn assemble_main(out: &str, roots_file: &str, stmt_dir: &str, par: &[u64; 5], hd
     }
     let rt = &v[top[0]];
     let _ = hdrok;
-    writeln!(t, "  have hgood : Good pG (GoalW {hdr}) (nat_lit {t0}) := g_{tag}\n  exact st_of_root {hdr} (by decide +kernel) pG pfG hLG (nat_lit {t0}) {rows} root_ok hgood Delta5.K7.L26 wins_ok\n\nend {ns}\n\n#print axioms {ns}.St6_L26_of_clusters", hdr = hdr, t0 = rt.t0, tag = rt.tag, rows = rt.rows, ns = ns).unwrap();
+    writeln!(t, "  have hgood : Good pG (GoalW {hdr}) (nat_lit {t0}) := g_{tag}\n  exact st_of_root {hdr} (by decide +kernel) pG pfG hLG (nat_lit {t0}) {rows} root_ok hgood {al} wins_ok\n\nend {ns}\n\n#print axioms {ns}.{nm}", hdr = hdr, t0 = rt.t0, tag = rt.tag, rows = rt.rows, ns = ns, al = a_list, nm = a_name).unwrap();
     let base = format!("{}/LRSpectrumFull/Delta5/N7/M1/Gen", out);
     fs::create_dir_all(&base).unwrap();
     fs::write(format!("{}/Lane.lean", base), lane_text(par, hdr, uu, ns, "ASSEMBLY")).unwrap();
@@ -181,6 +186,7 @@ fn main() {
             "--seg" => { let v = nx(i); let f: Vec<&str> = v.splitn(4, ':').collect(); if f.len() != 4 { die("--seg pid:from:to:dir") } segs.push((Seg { pid: f[0].to_string(), from: f[1].parse().unwrap(), to: f[2].parse().unwrap() }, f[3].to_string())); i += 2 }
             "--hdr" => { hdr = nx(i); i += 2 }
             "--hdrok" => { hdrok = nx(i); i += 2 }
+            "--asm-profile" => { let v: Vec<String> = nx(i).split('|').map(|x| x.to_string()).collect(); if v.len() != 5 { die("--asm-profile NAME|LIST|HYPS|CASC|IMPORT") } let _ = ASMP.set(v); i += 2 }
             "--hdrmod" => { let _ = HDRMOD.set(nx(i)); i += 2 }
             "--u" => { uu = nx(i); i += 2 }
             "--block" => { blk = nx(i).parse().unwrap(); i += 2 }

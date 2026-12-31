@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# s7-assemble: glue of the 250 cluster statements of replay-s7 into  St6_S7_of_clusters (h208 h5 h527) (h_k : Stmt_k, all k) : St 6 L22s7  (m23gen --assemble with the S7 profile).
+# mode=synthetic : the 250 statements are generated from data/s7r/clusters.tsv + roots.tsv (treerun) instead of coming from jobs: DRY RUN of the glue (proves nothing about the clusters).
+# mode=real      : stmt files from the replay-s7 runs listed in `runs` (artifacts s7-k###); every cluster must have a PASS ledger row with standard axioms and a statement equal to the expected one (s7r_stmts.py check).
+# The glue is conditional on the St(5) lines 208, 5, 527 (theorem hypotheses) and, as Lean statements, on the 250 cluster theorems being those proved in the jobs (checked outside Lean).
+name: s7-assemble
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "synthetic | real"
+        type: string
+        default: "synthetic"
+      baserun:
+        description: "replay-l26 run id with the l26base and l26tools artifacts"
+        type: string
+        default: "52285319174"
+      treerun:
+        description: "s7-tree run id (artifact s7roots)"
+        type: string
+      runs:
+        description: "mode real: comma list of replay-s7 run ids holding the s7-k### artifacts"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - name: fetch base, roots and cluster results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/base out/arts out/stmts out/roots
+          gh run download "${{ inputs.baserun }}" -n l26base -D out/base
+          gh run download "${{ inputs.treerun }}" -n s7roots -D out/roots
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/l26-base.tar.gz -C .lake/build/lib/lean
+          (cd rust/m23gen && cargo build --release 2>&1 | tail -1)
+          if [ "${{ inputs.mode }}" = real ]; then
+            for r in $(echo "${{ inputs.runs }}" | tr ',' ' '); do gh run download "$r" -p 's7-k*' -D "out/arts/$r"; done
+          fi
+      - name: stmt files (synthetic: generated; real: collected, PASS + standard axioms + expected statement)
+        run: |
+          if [ "${{ inputs.mode }}" = synthetic ]; then
+            python3 -I scripts/ci/s7r_stmts.py synth out/stmts out/roots/roots.tsv
+          else
+            python3 -I - <<'PY'
+          import glob, os, shutil
+          for led in sorted(glob.glob('out/arts/*/s7-k*/ledger.tsv')):
+              d = os.path.dirname(led); r = open(led).read().splitlines()[1].split('\t'); k = r[0]
+              assert r[-1] == 'PASS', (k, r)
+              ax = open(d + '/axioms.txt').read()
+              assert 'sorryAx' not in ax and 'propext' in ax and 'ofReduceBool' not in ax and 'trustCompiler' not in ax, (k, ax)
+              st = glob.glob(d + '/stmt-*.tsv'); assert len(st) == 1, (k, st); shutil.copy(st[0], 'out/stmts/')
+          PY
+            python3 -I scripts/ci/s7r_stmts.py check out/stmts out/roots/roots.tsv
+          fi
+          ls out/stmts | wc -l
+      - name: generate the assembly and compile it
+        run: |
+          PAR="$(cat data/s7r/lane_par.txt)"
+          rust/m23gen/target/release/m23gen --assemble 1 --out . --par "$PAR" --stmts out/stmts --hdr hdrS7 --hdrok hdrOK_S7 --u 2,5,7,8,9 --hdrmod LRSpectrumFull.Delta5.N7.M1.S7.HdrS7 \
+            --asm-profile 'St6_S7_of_clusters|[(2, -1), (2, 0), (3, -1), (3, 0), (4, -1), (4, 0), (5, 0)]|(h208 : Ln208) (h5 : Ln5) (h527 : Ln527)|cascOK_S7 h208 h5 h527|LRSpectrumFull.Delta5.N7.M1.S7.CascS7' | tee out/assemble.log
+          grep -q 'ASSEMBLY OK' out/assemble.log
+          ! grep -E 'sorry|native_decide|^axiom ' LRSpectrumFull/Delta5/N7/M1/Gen/Assembly.lean
+          printf 'LRSpectrumFull.Delta5.N7.M1.S7.HdrS7\nLRSpectrumFull.Delta5.N7.M1.S7.CascS7\nLRSpectrumFull.Delta5.N7.M1.Gen.Lane\nLRSpectrumFull.Delta5.N7.M1.Gen.Assembly\n' > out/asm.list
+          scripts/ci/build.sh out/asm.list s7-assembly 2>&1 | tee out/asm-build.log
+          grep -h "St6_S7_of_clusters' depends on axioms" out/logs/*Assembly.log | tee out/assembly-axioms.txt
+          grep -h "cascOK_S7' depends on axioms" out/logs/*CascS7.log | tee -a out/assembly-axioms.txt
+          test -s out/assembly-axioms.txt && ! grep -Eq 'sorryAx|ofReduceBool' out/assembly-axioms.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s7-assembly-${{ inputs.mode }}
+          path: |
+            out/assemble.log
+            out/asm-build.log
+            out/assembly-axioms.txt
+            out/stmts
+            out/ledger-s7-assembly.tsv
+          overwrite: true
