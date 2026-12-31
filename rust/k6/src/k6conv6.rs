@@ -290,6 +290,15 @@ fn walk(c: &mut Ctx, y: Vec<(Q, Q, usize)>, b: Base) -> Res {
                 None => { segs.push(hyp(c, "MNnochain", &bs, b)); own_bad = true; }
                 Some(ch) => {
                     let isn = t[0] == "N";
+                    // WINPRUNE (default on; WINPRUNE=0 = old behaviour): keep only the windows the chain uses (plus tj for a non-Bd base), re-index (vplan pattern)
+                    let (kw, wn, tj, ch) = if std::env::var("WINPRUNE").map(|x| x != "0").unwrap_or(true) {
+                        let isbd = matches!(b, Base::Bd(_, _));
+                        let mut used: Vec<usize> = ch.iter().map(|x| x.0).collect(); if !isbd { used.push(tj as usize); } used.sort(); used.dedup();
+                        let newi = |j: usize| used.iter().position(|&x| x == j).unwrap();
+                        let mut wn2: Vec<u128> = Vec::new(); for &j in &used { for k in 0..4 { wn2.push(wn[4 * j + k]); } }
+                        let ch2: Vec<(usize, i128)> = ch.iter().map(|&(j, n)| (newi(j), n)).collect();
+                        (used.len(), wn2, if isbd { 0u128 } else { newi(tj as usize) as u128 }, ch2)
+                    } else { (kw, wn.clone(), tj, ch) };
                     let mut v: Vec<u128> = vec![kw as u128]; v.extend(&wn); v.push(tj); v.push(tn);
                     let mut lanes: Vec<u128> = v.clone(); lanes.push(ch.len() as u128);
                     for &(j, n) in &ch { lanes.push(j as u128); lanes.push(n as u128); }
