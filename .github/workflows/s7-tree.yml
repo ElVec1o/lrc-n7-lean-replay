@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# s7-tree: assemble the S7 certificate tree from the shard artifacts of an s7-cert run (scripts/ci/s7r_tree.sh): seed regenerated, 264 pieces + seed digest-checked against data/s7r/plan.tsv,
+# roots.tsv (T0 literal of every cluster root), lids.txt (cascade list ids used by the whole tree).  Artifacts s7tree (s7tree.tar.xz, no items) and s7roots (roots.tsv, lids.txt, digests.txt, logs)
+# are the inputs of replay-s7 stage=clusters (inputs treerun).  One job, no certificate search (the shards are the s7-cert output).
+name: s7-tree
+on:
+  workflow_dispatch:
+    inputs:
+      certrun:
+        description: "s7-cert run id whose artifacts s7shard-0..9 are still available (52114483481, expire 2027-01-26)"
+        type: string
+        default: "52114483481"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tree:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: build wconv and the engine (seed piece)
+        run: |
+          for c in wconv n6c9d; do (cd rust/$c && cargo build --release 2>&1 | tail -2); done
+      - name: shard artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for k in 0 1 2 3 4 5 6 7 8 9; do mkdir -p out/sh/$k; gh run download "${{ inputs.certrun }}" -n s7shard-$k -D out/sh/$k; done
+          ls -l out/sh/*/shard_*.tar | head -12
+      - name: assemble, digest-check, roots, lids
+        run: bash scripts/ci/s7r_tree.sh out/sh out/s7r 2>&1 | tee out/s7r_tree.log | tail -40
+      - name: pack
+        if: always()
+        run: |
+          mkdir -p out/pack
+          [ -d out/s7r/S7 ] && tar cJf out/pack/s7tree.tar.xz -C out/s7r S7/hdr.txt S7/seed.bin S7/seed.done S7/done.log S7/pieces || true
+          cp out/s7r/roots.tsv out/s7r/lids.txt out/s7r/digests.txt out/pack/ 2>/dev/null || true
+          cp out/s7r_tree.log out/pack/; cp out/s7roots_wanted.txt out/pack/ 2>/dev/null || true
+          ls -l out/pack
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s7tree
+          path: out/pack/s7tree.tar.xz
+          overwrite: true
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s7roots
+          path: |
+            out/pack/roots.tsv
+            out/pack/lids.txt
+            out/pack/digests.txt
+            out/pack/s7r_tree.log
+            out/pack/s7roots_wanted.txt
+          overwrite: true
+          retention-days: 30
