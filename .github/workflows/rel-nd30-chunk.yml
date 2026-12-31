@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# One build chunk of one prime group (called from clean-rebuild.yml): compiles the modules of plan/<group>.<chunk>.txt with one lean process
+# at a time, on top of the oleans of `pre` and of the earlier chunks of the same group (artifacts of the same run).
+name: rel-nd30-chunk
+on:
+  workflow_call:
+    inputs:
+      ref: { type: string, required: true }
+      name: { type: string, required: true }
+      group: { type: string, required: true }
+      chunk: { type: number, required: true }
+      list: { type: string, required: true }
+      gen: { type: boolean, required: true }
+      prime: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with: { name: ol-pre, path: out/in }
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.chunk > 0 }}
+        with: { pattern: "ol-${{ inputs.group }}-*", path: out/in, merge-multiple: true }
+      - name: unpack
+        run: |
+          mkdir -p .lake/build/lib/lean
+          for f in out/in/*.tar.zst; do zstd -dc "$f" | tar -xf - -C .lake/build/lib/lean; done
+          find .lake/build/lib/lean/LRSpectrumFull -name '*.olean' | wc -l
+      - name: regenerate the nine-runner modules of this prime (no generated Lean is stored in git)
+        if: ${{ inputs.gen }}
+        run: scripts/ci/gen_nine.sh "${{ inputs.prime }}" 2>&1 | tee out/gen.log
+      - run: python3 scripts/ci/scan.py | tail -5
+      - name: build
+        run: scripts/ci/build.sh "${{ inputs.list }}" "${{ inputs.name }}"
+      - name: package
+        run: |
+          mkdir -p out/pkg
+          sed 's#\.#/#g' "${{ inputs.list }}" | awk '{print $0 ".olean"; print $0 ".ilean"}' > out/pkg.txt
+          tar -cf - -C .lake/build/lib/lean -T out/pkg.txt | zstd -3 -q -o "out/pkg/${{ inputs.name }}.tar.zst"
+          ls -l out/pkg
+      - uses: actions/upload-artifact@v4
+        with: { name: "ol-${{ inputs.name }}", path: "out/pkg/${{ inputs.name }}.tar.zst", retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: "led-${{ inputs.name }}"
+          path: |
+            out/ledger-${{ inputs.name }}.tsv
+            out/gen.log
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: "logs-fail-${{ inputs.name }}", path: out/logs, retention-days: 14 }
