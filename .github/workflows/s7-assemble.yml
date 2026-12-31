@@ -44,7 +44,7 @@ jobs:
           if [ "${{ inputs.mode }}" = real ]; then
             for r in $(echo "${{ inputs.runs }}" | tr ',' ' '); do gh run download "$r" -p 's7-k*' -D "out/arts/$r"; done
           fi
-      - name: stmt files (synthetic: generated; real: collected, PASS + standard axioms + expected statement)
+      - name: "stmt files (synthetic generated, or real collected with PASS, standard axioms, expected statement)"
         run: |
           if [ "${{ inputs.mode }}" = synthetic ]; then
             python3 -I scripts/ci/s7r_stmts.py synth out/stmts out/roots/roots.tsv
