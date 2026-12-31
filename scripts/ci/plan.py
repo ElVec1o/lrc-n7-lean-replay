@@ -43,6 +43,7 @@ def groups():
     G['worst-time'] = glob_mods('WorstTime/*')
     G['n7k4-chk'] = [D5 + 'N7K4.Core', D5 + 'N7K4.Fast', D5 + 'N7K4S.CCore']   # everything a generated chunk module imports (core Lean only); used by k4regen/base_build.sh
     G['n7-final'] = [D5 + 'N7K4S.FinalS', D5 + 'Plan.All.Written.L22.ClosingL22']   # K4_final and N7_of_hyps_L22; the 159 generated chunk modules (N7K4S.F / N7K4S.FC) come from the n7-k4-regen workflow, not from sources
+    G['final-agg'] = [D5 + x for x in ['P1P2Agg.N7Rows', 'Plan.All.Written.AccNL.AccNLTile']]   # ROUND7 final assembly pieces on top of ClosingL22: P1 aggregation (needs the generated P1P2Agg.Data from scripts/ci/gen_p1agg_data.py, not in git) and hAcc without leftover
     G['l26-base'] = [D5 + 'N7.M1.Casc', D5 + 'N7.M1.Gen.Core']   # base of the L26 cluster replay; its closure contains the generated GenST5.ST5L483_* modules (built by the base job from the stored seed, line 483)
     G['st7r-base'] = [D5 + 'N7.M1.RH.RH3', D5 + 'N7.M1.RH.TokDef', D5 + 'N7.M1.M1A', D5 + 'N7.WLeafRHdr']   # base of the St7R replay pilot (replay reader RH0..RH3 with the witness dictionary, tokdef); generated RHDict/RHE modules are not in git
     return G
