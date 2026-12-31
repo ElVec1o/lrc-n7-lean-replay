@@ -12,6 +12,10 @@ on:
         description: "all | comma list of cell names (see scripts/ci/st7r_plan2.py)"
         type: string
         default: "all"
+      rv_run:
+        description: "run id holding the st7rrv artifact (compiled RV chain); blank: build it in this run when an rv cell is selected"
+        type: string
+        default: ""
       base_run:
         description: "run id holding the st7rbase artifact (blank: build the base in this run)"
         type: string
@@ -70,7 +74,7 @@ jobs:
 
   rvchain:   # ST7R_R5V: compile the packed-reader chain WLeafRV0..RV12 on top of the compiled base (only when an `rd: rv` cell is selected)
     needs: [plan, base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rv"') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rv"') && inputs.rv_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -141,10 +145,18 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - uses: actions/download-artifact@v4
-        if: ${{ matrix.job.rd == 'rv' }}
+        if: ${{ matrix.job.rd == 'rv' && inputs.rv_run == '' }}
         with:
           name: st7rrv
           path: out/rv
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.job.rd == 'rv' && inputs.rv_run != '' }}
+        with:
+          name: st7rrv
+          path: out/rv
+          run-id: ${{ inputs.rv_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
       - name: unpack tools and the compiled base
         shell: bash
         run: |

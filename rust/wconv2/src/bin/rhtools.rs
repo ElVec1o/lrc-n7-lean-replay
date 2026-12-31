@@ -189,7 +189,7 @@ open Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {opn}
         std::fs::write(&path, s).unwrap(); mods.push(mname(k));
     }
     println!("chunks {} tokens {} nodes {} root id {} modules {}", cs.len(), totk, nodes, rid, mods.join(","));
-    if rv { println!("RVMODE chunks_rv {} chunks_kind2_fallback_r4 {}", nrv, nk2); }
+    if rv { eprintln!("RVMODE chunks_rv {} chunks_kind2_fallback_r4 {}", nrv, nk2); }
 }
 
 
