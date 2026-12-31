@@ -171,6 +171,10 @@ jobs:
           TERMPF: ${{ matrix.job.tp }}
           NOPROF: ${{ matrix.job.np }}
           READER: ${{ matrix.job.rd }}
+          FUSED: ${{ matrix.job.fu }}
+          ASYNC: ${{ matrix.job.as }}
+          MAXN: ${{ matrix.job.mn }}
+          LEANFL: ${{ matrix.job.lf }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"

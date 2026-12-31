@@ -61,7 +61,7 @@ def start(m):
     os.makedirs(os.path.dirname(ol), exist_ok=True)
     env = dict(os.environ, LEAN_PATH=os.path.abspath(OUT) + ':' + LP)
     tf = 'out/time-%s.txt' % m
-    p = subprocess.Popen(['/usr/bin/time', '-v', '-o', tf, LEAN, '-R', '.', '-o', ol, '-i', '%s/%s.ilean' % (OUT, r), r + '.lean'], stdout=open('out/logs/%s.log' % m, 'w'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+    p = subprocess.Popen(['/usr/bin/time', '-v', '-o', tf, LEAN] + os.environ.get('LEANFLAGS', '').split() + ['-R', '.', '-o', ol, '-i', '%s/%s.ilean' % (OUT, r), r + '.lean'], stdout=open('out/logs/%s.log' % m, 'w'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
     return ('run', p, time.time(), s, tf)
 def killall():
     for m, (k, *x) in running.items():

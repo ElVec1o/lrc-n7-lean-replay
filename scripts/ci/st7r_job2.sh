@@ -16,7 +16,7 @@
 # READER=rv (env): the packed verified reader (WLeafRV12 chunk_closedRV, no dictionary): no dictionary conversion/eval/module; a Par module RHE.P_<tag> replaces RHDict.D_<tag>; kind-2 chunks (if any) fall back to R4.
 # Nothing generated is stored in git.  The item theorem is  item_good : CascOKOn hdrSt7R [0..6] -> Good PAR (GoalW hdrSt7R) T0 : the cascade facts hC stay a HYPOTHESIS in this pilot.
 set -eo pipefail
-ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-dict}"
+ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-dict}"; FUSED="${FUSED:-0}"; ASYNC_ARG="${ASYNC:-0}"; unset ASYNC; MAXN="${MAXN:-100}"; LEANFL="${LEANFL:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
 SRC="data/st7r_pilot/it_$ID"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
@@ -31,13 +31,20 @@ stage() {   # stage NAME cmd... : run with /usr/bin/time, append a row (stdout o
   local t1; t1=$(date +%s.%N)
   awk -v n="$n" -v w="$(awk -v a="$t1" -v b="$t0" 'BEGIN{print a-b}')" 'NR==1{printf "%s\t%.2f\t%s\t%s\t%s\n", n, w, $1, $2, $3}' "$O/t.$n" >> "$STG"
 }
-echo "cell $CELL splitn $SPLITN termpf $TERMPF noprof $NOPROF_ARG item $ID tag $T workers $WORKERS neg $NEG host $(uname -m) $(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//') nproc $(nproc) load $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "cell $CELL fused $FUSED async $ASYNC_ARG maxn $MAXN leanfl [$LEANFL] splitn $SPLITN termpf $TERMPF noprof $NOPROF_ARG item $ID tag $T workers $WORKERS neg $NEG host $(uname -m) $(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//') nproc $(nproc) load $(cut -d' ' -f1-3 /proc/loadavg)"
 J0=$(date +%s)
 # 1. parmax pass, 2. conversion with dictionary
-stage conv0 bash -c "$W $O/it $O/nowrite pieces=$ID maxnodes=100 nowrite=1 renonce=1 2>&1 | grep '^PARMAX' > $O/parmax.txt"
-PAR=$(sed 's/PARMAX \[//; s/\]//; s/ //g' "$O/parmax.txt"); echo "PAR=$PAR"; [ -n "$PAR" ]
 if [ "$READER" = rv ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
-stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=100 renonce=1 audit=1 par=$PAR $DICTARG > $O/conv.log 2>&1"
+if [ "$FUSED" = 1 ]; then   # ST7R_FUSED: ONE walk; the converter packs at the end with the lane widths of the whole item (D2 width fix inside the converter)
+  printf 'conv0\t0\t0\t0\t0\n' >> "$STG"
+  stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=$MAXN renonce=1 audit=1 fused=1 $DICTARG > $O/conv.log 2>$O/conv.err; rc=\$?; grep -h FUSED $O/conv.err >> $O/conv.log; exit \$rc"
+else
+stage conv0 bash -c "$W $O/it $O/nowrite pieces=$ID maxnodes=$MAXN nowrite=1 renonce=1 2>&1 | grep '^PARMAX' > $O/parmax.txt"
+PAR=$(sed 's/PARMAX \[//; s/\]//; s/ //g' "$O/parmax.txt"); echo "PAR=$PAR"; [ -n "$PAR" ]
+PAR=$(echo "$PAR" | awk -F, '{w=int(($4+$3+16+7)/8)*8; if (w>$1) $1=w; printf "%s,%s,%s,%s,%s", $1,$2,$3,$4,$5}' OFS=,)   # D2: W >= roundup8(MB+BE+16) so that parOK holds when MB and BE maxima come from different chunks
+echo "PAR(after D2 fix)=$PAR"
+stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=$MAXN renonce=1 audit=1 par=$PAR $DICTARG > $O/conv.log 2>&1"
+fi
 grep -E '^(chunks|nodes|PARMAX|AUDIT|DICT|round-trip)' "$O/conv.log" | cut -c1-200
 grep -q ' errors 0 ' "$O/conv.log" || { tail -5 "$O/conv.log"; echo "CONVERTER ERRORS"; exit 1; }
 grep -q 'shared 0' "$O/conv.log" || { echo "AUDIT: shared low64 words"; exit 1; }
@@ -62,6 +69,7 @@ if [ "$TERMPF" = 1 ]; then   # pick, by a tiny elaboration test, the first term 
   echo "TERMPF chosen: $HCH"
 fi
 if [ "$NOPROF_ARG" = 1 ]; then export NOPROF=1; fi
+if [ "$ASYNC_ARG" = 1 ]; then export ASYNC=1; export LEANFLAGS="$LEANFL"; fi
 if [ -n "$HCH" ]; then export HCHNIL="$HCH"; else unset HCHNIL; fi
 DICTDIR="$O/d" SPLIT=$SPLITN TOKDEF=1 LINT0=1 "$R" mkmod "E_$T" "$DARG" "RHE/E_$T.lean" "$O"/x/*.qchunk | tee "$O/mkmod.txt"
 MODS=$(sed 's/.*modules //' "$O/mkmod.txt" | tr ',' ' '); LAST=$(echo $MODS | tr ' ' '\n' | tail -1)

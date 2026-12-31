@@ -717,6 +717,7 @@ fn skip_walk(st: &St, rd: &mut Rd) -> Result<(), String> {
 
 fn split(h: &F) -> (F, F) { (neg(h), *h) }
 // ---- fact-per-Nat tokens: a certificate becomes ONE placeholder token (1<<100)+index into PCERTS; write_chunk packs the Nat ----
+#[derive(Clone)]
 struct PCert { c: u8, d: i128, mu: Vec<(usize, i128)>, nvec: Vec<i128> }
 static PCERTS: Mutex<Vec<PCert>> = Mutex::new(Vec::new());
 static MAXC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -777,6 +778,7 @@ fn sub(a: &F, b: &F) -> F { let mut c = zero(); for t in 0..=NVMAX { c[t] = a[t]
 use std::collections::VecDeque;
 
 struct Job { id: u64, buf: usize, off: usize, rows: Vec<F>, piece: u64 }
+#[derive(Clone)]
 struct PLem { g: F, cert: usize }
 static PLEMS: Mutex<Vec<PLem>> = Mutex::new(Vec::new());
 static PSLOTS: Mutex<Vec<Vec<u32>>> = Mutex::new(Vec::new());
@@ -793,6 +795,80 @@ struct DictSt { map: HashMap<Vec<i128>, usize>, order: Vec<Vec<i128>>, uses: u64
 static DICT: Mutex<Option<DictSt>> = Mutex::new(None);
 static PARFIX: Mutex<Option<[u64; 5]>> = Mutex::new(None);
 static PARMAX: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+
+// ---- FUSED (2026-12-31): one walk; chunk packing deferred until PARMAX is known.  Snapshots are spilled to a temp file (bounded memory) and read back at the end. ----
+static FUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NEEDONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Deferred { out: String, name: String, id: u64, rows: Vec<F>, nv: usize, toks: Vec<i128>, nodes: u64, pc: Vec<PCert>, pl: Vec<PLem>, ps: Vec<Vec<u32>>, ptl: Vec<Vec<F>>, maxc: u64, maxm: u64, ih: u64 }
+struct Meta { off: u64, len: u64 }
+struct Spill { f: std::fs::File, path: String, end: u64, metas: Vec<Meta> }
+static SPILL: Mutex<Option<Spill>> = Mutex::new(None);
+struct Wb(Vec<u8>);
+impl Wb { fn u(&mut self, x: u64) { self.0.extend_from_slice(&x.to_le_bytes()); } fn i(&mut self, x: i128) { self.0.extend_from_slice(&x.to_le_bytes()); }
+    fn s(&mut self, x: &str) { self.u(x.len() as u64); self.0.extend_from_slice(x.as_bytes()); } fn f(&mut self, x: &F) { for v in x.iter() { self.i(*v); } }
+    fn vf(&mut self, x: &[F]) { self.u(x.len() as u64); for r in x { self.f(r); } } }
+struct Rb<'a>(&'a [u8], usize);
+impl<'a> Rb<'a> { fn u(&mut self) -> u64 { let v = u64::from_le_bytes(self.0[self.1..self.1 + 8].try_into().unwrap()); self.1 += 8; v } fn i(&mut self) -> i128 { let v = i128::from_le_bytes(self.0[self.1..self.1 + 16].try_into().unwrap()); self.1 += 16; v }
+    fn s(&mut self) -> String { let n = self.u() as usize; let v = String::from_utf8(self.0[self.1..self.1 + n].to_vec()).unwrap(); self.1 += n; v }
+    fn f(&mut self) -> F { let mut a = [0i128; NVMAX + 1]; for k in 0..=NVMAX { a[k] = self.i(); } a } fn vf(&mut self) -> Vec<F> { let n = self.u() as usize; (0..n).map(|_| self.f()).collect() } }
+fn ser(d: &Deferred) -> Vec<u8> {
+    let mut w = Wb(Vec::new());
+    w.s(&d.out); w.s(&d.name); w.u(d.id); w.vf(&d.rows); w.u(d.nv as u64); w.u(d.toks.len() as u64); for t in &d.toks { w.i(*t); } w.u(d.nodes);
+    w.u(d.pc.len() as u64); for c in &d.pc { w.u(c.c as u64); w.i(c.d); w.u(c.mu.len() as u64); for &(a, b) in &c.mu { w.u(a as u64); w.i(b); } w.u(c.nvec.len() as u64); for &x in &c.nvec { w.i(x); } }
+    w.u(d.pl.len() as u64); for l in &d.pl { w.f(&l.g); w.u(l.cert as u64); }
+    w.u(d.ps.len() as u64); for p in &d.ps { w.u(p.len() as u64); for &x in p { w.u(x as u64); } }
+    w.u(d.ptl.len() as u64); for p in &d.ptl { w.vf(p); }
+    w.u(d.maxc); w.u(d.maxm); w.u(d.ih);
+
+    w.0
+}
+fn de(b: &[u8]) -> Deferred {
+    let mut r = Rb(b, 0);
+    let out = r.s(); let name = r.s(); let id = r.u(); let rows = r.vf(); let nv = r.u() as usize; let nt = r.u() as usize; let toks: Vec<i128> = (0..nt).map(|_| r.i()).collect(); let nodes = r.u();
+    let npc = r.u() as usize; let pc: Vec<PCert> = (0..npc).map(|_| { let c = r.u() as u8; let d = r.i(); let nm = r.u() as usize; let mu: Vec<(usize, i128)> = (0..nm).map(|_| { let a = r.u() as usize; (a, r.i()) }).collect(); let nn = r.u() as usize; let nvec: Vec<i128> = (0..nn).map(|_| r.i()).collect(); PCert { c, d, mu, nvec } }).collect();
+    let npl = r.u() as usize; let pl: Vec<PLem> = (0..npl).map(|_| { let g = r.f(); PLem { g, cert: r.u() as usize } }).collect();
+    let nps = r.u() as usize; let ps: Vec<Vec<u32>> = (0..nps).map(|_| { let n = r.u() as usize; (0..n).map(|_| r.u() as u32).collect() }).collect();
+    let nptl = r.u() as usize; let ptl: Vec<Vec<F>> = (0..nptl).map(|_| r.vf()).collect();
+    let maxc = r.u(); let maxm = r.u(); let ih = r.u();
+
+    Deferred { out, name, id, rows, nv, toks, nodes, pc, pl, ps, ptl, maxc, maxm, ih }
+}
+fn emit_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &Vec<i128>, nodes: u64) -> (u32, usize) {
+    if !FUSED.load(std::sync::atomic::Ordering::Relaxed) { return write_chunk(out, name, id, rows, nv, toks, nodes); }
+    NEEDONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let r = write_chunk(out, name, id, rows, nv, toks, nodes);   // updates PARMAX, returns before packing
+    NEEDONLY.store(false, std::sync::atomic::Ordering::Relaxed);
+    let d = Deferred { out: out.to_string(), name: name.to_string(), id, rows: rows.clone(), nv, toks: toks.clone(), nodes,
+        pc: PCERTS.lock().unwrap().clone(), pl: PLEMS.lock().unwrap().clone(), ps: PSLOTS.lock().unwrap().clone(), ptl: PTL.lock().unwrap().clone(),
+        maxc: MAXC.load(std::sync::atomic::Ordering::Relaxed), maxm: MAXM.load(std::sync::atomic::Ordering::Relaxed), ih: ITEMHOLES.load(std::sync::atomic::Ordering::Relaxed) };
+    let blob = ser(&d);
+    let mut g = SPILL.lock().unwrap();
+    if g.is_none() { let path = format!("{}/.fused_spill.tmp", out); *g = Some(Spill { f: std::fs::File::create(&path).unwrap(), path, end: 0, metas: vec![] }); }
+    let sp = g.as_mut().unwrap(); sp.f.write_all(&blob).unwrap(); sp.metas.push(Meta { off: sp.end, len: blob.len() as u64 }); sp.end += blob.len() as u64;
+    r
+}
+fn flush_deferred() -> (u64, u64, usize) {
+    let sp = match SPILL.lock().unwrap().take() { Some(s) => s, None => return (0, 0, 0) };
+    let mut sp = sp; sp.f.flush().unwrap(); drop(sp.f);
+    let data = std::fs::File::open(&sp.path).unwrap();
+    let pm = *PARMAX.lock().unwrap();
+    let w_min = ((pm[3] + pm[2] + 16) + 7) / 8 * 8;   // D2: lane width must satisfy W >= roundup8(MB+BE+16) (parOK) even when MB and BE maxima come from different chunks
+    let mut pf = pm; if pf[0] < w_min { pf[0] = w_min; }
+    eprintln!("FUSED PARMAX {:?} -> PARFIX {:?} (D2 width fix {})", pm, pf, if pf[0] != pm[0] { "APPLIED" } else { "not needed" });
+    { let mut g = PARFIX.lock().unwrap(); if g.is_none() { *g = Some(pf); } }
+    let n = sp.metas.len() as u64; let mut tt = 0u64; let mut mt = 0usize;
+    use std::os::unix::fs::FileExt;
+    for m in &sp.metas {
+        let mut buf = vec![0u8; m.len as usize]; data.read_exact_at(&mut buf, m.off).unwrap();
+        let d = de(&buf);
+        *PCERTS.lock().unwrap() = d.pc; *PLEMS.lock().unwrap() = d.pl; *PSLOTS.lock().unwrap() = d.ps; *PTL.lock().unwrap() = d.ptl;
+        MAXC.store(d.maxc, std::sync::atomic::Ordering::Relaxed); MAXM.store(d.maxm, std::sync::atomic::Ordering::Relaxed); ITEMHOLES.store(d.ih, std::sync::atomic::Ordering::Relaxed);
+
+        let (_, nt) = write_chunk(&d.out, &d.name, d.id, &d.rows, d.nv, &d.toks, d.nodes); tt += nt as u64; mt = mt.max(nt);
+    }
+    std::fs::remove_file(&sp.path).ok();
+    (n, tt, mt)
+}
 static PARSEEN: Mutex<Option<std::collections::BTreeMap<[u64; 5], u64>>> = Mutex::new(None);
 static LOWSEEN: Mutex<Option<(HashSet<u64>, u64, u64)>> = Mutex::new(None); // (distinct low64 of big tokens, big tokens, distinct low32 of renonced tokens)
 fn next_nonce() -> u64 { let n = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed); assert!(n < (1u64 << 32), "renonce counter exhausted (2^32 tokens)"); n }
@@ -1043,6 +1119,7 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
     let mut w = (mb + be + 16).max(be + 18).max(16); w = (w + 7) / 8 * 8;
     let l = nv + 1;
     { let mut pm = PARMAX.lock().unwrap(); let need = [w as u64, l as u64, be as u64, mb as u64, ib as u64]; for i in 0..5 { if need[i] > pm[i] { pm[i] = need[i]; } } }
+    if NEEDONLY.load(std::sync::atomic::Ordering::Relaxed) { return (w, 0); }
     let (be, mb, ib) = if let Some(pf) = *PARFIX.lock().unwrap() {
         if (w as u64) > pf[0] || (l as u64) != pf[1] || (be as u64) > pf[2] || (mb as u64) > pf[3] || (ib as u64) > pf[4] { eprintln!("LANE OVERFLOW chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf); println!("ERROR lane overflow {}", name); std::process::exit(3); }
         w = pf[0] as u32; (pf[2] as u32, pf[3] as u32, pf[4] as u32)
@@ -1119,11 +1196,12 @@ fn main() {
     let sel = get("pieces").unwrap_or("seed".to_string());
     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
     if let Some(pp) = get("par") { let v: Vec<u64> = pp.split(',').map(|x| x.parse().unwrap()).collect(); assert!(v.len() == 5); *PARFIX.lock().unwrap() = Some([v[0], v[1], v[2], v[3], v[4]]); }
     let dictdir = get("dict");
     if dictdir.is_some() {
-        if PARFIX.lock().unwrap().is_none() { eprintln!("dict= requires par=W,L,BE,MB,IB (one Par per dictionary scope); run once with nowrite=1 to get PARMAX"); std::process::exit(2); }
+        if PARFIX.lock().unwrap().is_none() && get("fused").is_none() { eprintln!("dict= requires par=W,L,BE,MB,IB (one Par per dictionary scope); run once with nowrite=1 to get PARMAX"); std::process::exit(2); }
         DICTON.store(true, std::sync::atomic::Ordering::Relaxed); *DICT.lock().unwrap() = Some(DictSt { map: HashMap::new(), order: vec![], uses: 0, nodes_at: vec![] });
     }
     if get("statonly").is_some() { stat_main(&hdr, &dir, &get("pieces").unwrap_or("seed".to_string()), &get("scopes").unwrap_or("100,1000,10000".to_string())); return; }
@@ -1157,10 +1235,11 @@ fn main() {
             if let Err(e) = r { println!("ERROR pass2 piece {:016x} chunk {}: {}", pid, job.id, e); errs += 1; continue; }
             if gx.leafctr != gx.plans.len() { println!("ERROR leaf count differs between passes"); errs += 1; continue; }
             nchunks += 1;
-            let (_, nt) = write_chunk(&out, &format!("c{}_{:016x}_{}", emitted, pid, job.id), job.id, &job.rows, hdr.nv, &toks, gx.c.nodes - nodes0);
+            let (_, nt) = emit_chunk(&out, &format!("c{}_{:016x}_{}", emitted, pid, job.id), job.id, &job.rows, hdr.nv, &toks, gx.c.nodes - nodes0);
             emitted += 1; tot_toks += nt as u64; max_toks = max_toks.max(nt);
         }
     }
+    if FUSED.load(std::sync::atomic::Ordering::Relaxed) { let t_f = std::time::Instant::now(); let (n, tt, mt) = flush_deferred(); tot_toks += tt; max_toks = max_toks.max(mt); eprintln!("FUSED packed {} chunks in {:.1} s", n, t_f.elapsed().as_secs_f64()); }
     let secs = t_start.elapsed().as_secs_f64(); let c = &gx.c;
     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
     println!("close1 {} close2 {}", c.close1, c.close2); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
