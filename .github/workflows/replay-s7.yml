@@ -202,6 +202,7 @@ jobs:
           gh run download "${{ inputs.treerun }}" -n s7tree -D out/tree
           gh run download "${{ inputs.treerun }}" -n s7roots -D out/tree
           tar xJf out/tree/s7tree.tar.xz -C out/tree; cp out/tree/roots.tsv data/s7r/roots.tsv
+          mkdir -p out/tree/S7/items; tar -xf data/s7/items.tar -C out/tree/S7/items   # wconv reads items/<id>.item (not part of the s7tree artifact)
       - name: restore the compiled modules of an earlier attempt of this run (failure recovery)
         uses: actions/cache/restore@v4
         with:
