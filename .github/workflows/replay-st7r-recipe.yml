@@ -68,9 +68,51 @@ jobs:
           path: out/st7r-base.tar.gz
           retention-days: 7
 
+  rvchain:   # ST7R_R5V: compile the packed-reader chain WLeafRV0..RV12 on top of the compiled base (only when an `rd: rv` cell is selected)
+    needs: [plan, base]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rv"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run == '' }}
+        with:
+          name: st7rbase
+          path: out/base
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run != '' }}
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: unpack the compiled base, build RV0..RV12
+        shell: bash
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
+          python3 scripts/ci/plan.py list-minus st7r-rv st7r-base > out-rv.txt; mkdir -p out; mv out-rv.txt out/list-st7r-rv.txt; cat out/list-st7r-rv.txt
+          scripts/ci/build.sh out/list-st7r-rv.txt st7r-rv 2>&1 | tee out/rv-build.log
+          grep -h -A3 "depends on axioms" out/logs/LRSpectrumFull.Delta5.N7.WLeafRV1[012].log | tee out/rv-axioms.txt
+          tar czf out/st7r-rv.tar.gz -C .lake/build/lib/lean $(cd .lake/build/lib/lean && find LRSpectrumFull/Delta5/N7 -maxdepth 1 -name 'WLeafRV*' | sort)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7rrv
+          path: |
+            out/st7r-rv.tar.gz
+            out/rv-build.log
+            out/rv-axioms.txt
+            out/ledger-st7r-rv.tsv
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
   replay:
-    needs: [plan, tools, base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') }}
+    needs: [plan, tools, base, rvchain]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 175
     strategy:
@@ -98,17 +140,25 @@ jobs:
           run-id: ${{ inputs.base_run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.job.rd == 'rv' }}
+        with:
+          name: st7rrv
+          path: out/rv
       - name: unpack tools and the compiled base
+        shell: bash
         run: |
           mkdir -p rust/wconv2/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; chmod +x rust/wconv2/target/release/*
           mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
           ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/RH | head -3
-      - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, workers ${{ matrix.job.w }}, split ${{ matrix.job.sp }}, termpf ${{ matrix.job.tp }}, noprof ${{ matrix.job.np }}, neg ${{ matrix.job.neg }})
+          if [ "${{ matrix.job.rd }}" = rv ]; then tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -c WLeafRV; fi
+      - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, workers ${{ matrix.job.w }}, split ${{ matrix.job.sp }}, reader ${{ matrix.job.rd }}, termpf ${{ matrix.job.tp }}, noprof ${{ matrix.job.np }}, neg ${{ matrix.job.neg }})
         env:
           CELL: ${{ matrix.job.name }}
           SPLITN: ${{ matrix.job.sp }}
           TERMPF: ${{ matrix.job.tp }}
           NOPROF: ${{ matrix.job.np }}
+          READER: ${{ matrix.job.rd }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"

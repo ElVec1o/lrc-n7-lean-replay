@@ -13,9 +13,10 @@
 #   mkmod  rhtools              -> RHE/E_<tag>_k.lean (40 chunks per module, tokdef, linter.all false)
 #   build  par_build.py         -> kernel check of the dictionary module and of every chunk module (decide +kernel)
 #   axioms                      -> #print axioms of DICT_chk and item_good; only propext / Classical.choice / Quot.sound allowed
+# READER=rv (env): the packed verified reader (WLeafRV12 chunk_closedRV, no dictionary): no dictionary conversion/eval/module; a Par module RHE.P_<tag> replaces RHDict.D_<tag>; kind-2 chunks (if any) fall back to R4.
 # Nothing generated is stored in git.  The item theorem is  item_good : CascOKOn hdrSt7R [0..6] -> Good PAR (GoalW hdrSt7R) T0 : the cascade facts hC stay a HYPOTHESIS in this pilot.
 set -eo pipefail
-ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"
+ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-dict}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
 SRC="data/st7r_pilot/it_$ID"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
@@ -35,17 +36,21 @@ J0=$(date +%s)
 # 1. parmax pass, 2. conversion with dictionary
 stage conv0 bash -c "$W $O/it $O/nowrite pieces=$ID maxnodes=100 nowrite=1 renonce=1 2>&1 | grep '^PARMAX' > $O/parmax.txt"
 PAR=$(sed 's/PARMAX \[//; s/\]//; s/ //g' "$O/parmax.txt"); echo "PAR=$PAR"; [ -n "$PAR" ]
-stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=100 renonce=1 audit=1 par=$PAR dict=$O/d > $O/conv.log 2>&1"
+if [ "$READER" = rv ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
+stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=100 renonce=1 audit=1 par=$PAR $DICTARG > $O/conv.log 2>&1"
 grep -E '^(chunks|nodes|PARMAX|AUDIT|DICT|round-trip)' "$O/conv.log" | cut -c1-200
 grep -q ' errors 0 ' "$O/conv.log" || { tail -5 "$O/conv.log"; echo "CONVERTER ERRORS"; exit 1; }
 grep -q 'shared 0' "$O/conv.log" || { echo "AUDIT: shared low64 words"; exit 1; }
 # 3. dictionary entry evaluation (verified reader, compiled #eval)
+if [ "$READER" = rv ]; then DMOD="RHE.P_$T"; DFILE="RHE/P_$T.lean"; DTHM="RHE.P_$T.HDRV"; DARG="RV:P_$T"; mkdir -p "$O/d"; printf 'eval\t0\t0\t0\t0\n' >> "$STG"
+else DMOD="RHDict.D_$T"; DFILE="RHDict/D_$T.lean"; DTHM="RHDict.D_$T.DICT_chk"; DARG="D_$T"
 "$R" evalmk "$O/d"
 stage eval bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/d/DictEval.lean > $O/d/FT.txt 2> $O/d/FT.err < /dev/null"
 [ -s "$O/d/FT.txt" ] && ! grep -q FAIL "$O/d/FT.txt" || { head -5 "$O/d/FT.err" "$O/d/FT.txt"; echo "DICT EVAL FAILED"; exit 1; }
 # 4. dictionary module, 5. chunk modules
 "$R" mkdict "$O/d" "D_$T" 1 32 | tail -1
 cp "$O/d/D_$T.lean" "RHDict/D_$T.lean"
+fi
 HCH=""
 if [ "$TERMPF" = 1 ]; then   # pick, by a tiny elaboration test, the first term proof of the empty hole list that Lean accepts (statements are not touched)
   LPX="$PWD/$OUT:$LP"
@@ -58,15 +63,15 @@ if [ "$TERMPF" = 1 ]; then   # pick, by a tiny elaboration test, the first term 
 fi
 if [ "$NOPROF_ARG" = 1 ]; then export NOPROF=1; fi
 if [ -n "$HCH" ]; then export HCHNIL="$HCH"; else unset HCHNIL; fi
-DICTDIR="$O/d" SPLIT=$SPLITN TOKDEF=1 LINT0=1 "$R" mkmod "E_$T" "D_$T" "RHE/E_$T.lean" "$O"/x/*.qchunk | tee "$O/mkmod.txt"
+DICTDIR="$O/d" SPLIT=$SPLITN TOKDEF=1 LINT0=1 "$R" mkmod "E_$T" "$DARG" "RHE/E_$T.lean" "$O"/x/*.qchunk | tee "$O/mkmod.txt"
 MODS=$(sed 's/.*modules //' "$O/mkmod.txt" | tr ',' ' '); LAST=$(echo $MODS | tr ' ' '\n' | tail -1)
 # check module: axioms of the dictionary check and of the item theorem
 cat > "RHE/X_$T.lean" <<LEAN
 import Mathlib
-import RHDict.D_$T
+import $DMOD
 import RHE.$LAST
 #check @RHE.$LAST.item_good
-#print axioms RHDict.D_$T.DICT_chk
+#print axioms $DTHM
 #print axioms RHE.$LAST.item_good
 LEAN
 if [ "$NEG" = 1 ]; then   # truncate the token list of the root chunk (last module, last tokdef line) to its first 12 tokens
@@ -78,7 +83,7 @@ m = re.match(r'(tokdef \S+ ")([^"]*)(")$', L[idx]); toks = m.group(2).split(' ')
 L[idx] = m.group(1) + ' '.join(toks[:12]) + m.group(3); open(p, 'w').write('\n'.join(L)); print('NEG: root token list', len(toks), '->', 12)
 PY
 fi
-python3 -I - "$T" "$O" <<'PY2'
+python3 -I - "$T" "$O" "$DFILE" <<'PY2'
 import re, glob, hashlib, sys
 T, O = sys.argv[1], sys.argv[2]
 dec, tok, nstmt = [], [], 0
@@ -90,12 +95,12 @@ for f in sorted(glob.glob('RHE/E_%s_*.lean' % T)):
 dec.sort(); tok.sort()
 open(O + '/decl.txt', 'w').write('\n'.join(dec) + '\n')
 h = lambda L: hashlib.sha256('\n'.join(L).encode()).hexdigest()[:16]
-dd = hashlib.sha256(open('RHDict/D_%s.lean' % T, 'rb').read()).hexdigest()[:16]
+dd = hashlib.sha256(open(sys.argv[3], 'rb').read()).hexdigest()[:16]
 open(O + '/hashes.txt', 'w').write('stmt16 %s\ntok16 %s\ndict16 %s\ndecls %d\ntokdefs %d\n' % (h(dec), h(tok), dd, len(dec), len(tok)))
 print('hashes', open(O + '/hashes.txt').read().replace('\n', ' '))
 PY2
-{ echo "RHDict.D_$T"; for m in $MODS; do echo "RHE.$m"; done; echo "RHE.X_$T"; } > "$O/modules.list"
-echo "modules: $(wc -l < "$O/modules.list"), generated source $(du -sk RHDict/D_$T.lean RHE/E_${T}_*.lean | awk '{s+=$1} END{print s}') KB"
+{ echo "$DMOD"; for m in $MODS; do echo "RHE.$m"; done; echo "RHE.X_$T"; } > "$O/modules.list"
+echo "modules: $(wc -l < "$O/modules.list"), generated source $(du -sk $DFILE RHE/E_${T}_*.lean | awk '{s+=$1} END{print s}') KB"
 if [ -n "$DRY" ]; then echo DRY; exit 0; fi
 # 6. kernel check of everything
 B0=$(date +%s.%N); HEAD_S=$(awk -v a="$B0" -v b="$J0" 'BEGIN{printf "%.1f", a-b}'); set +e
@@ -117,8 +122,8 @@ fi
 printf 'build\t%.2f\t0\t0\t0\n' "$(awk -v a="$B1" -v b="$B0" 'BEGIN{print a-b}')" >> "$STG"
 grep -E 'BUILD PASS' "$O/build.log"
 # 7. forbidden constructs and axioms
-if grep -lE 'sorry|native_decide|ofReduceBool' "RHDict/D_$T.lean" RHE/E_${T}_*.lean "RHE/X_$T.lean"; then echo "FORBIDDEN CONSTRUCT in generated source"; exit 1; fi
-if grep -lE "declaration uses 'sorry'|unknown constant|unknown identifier|error:" out/logs/RHDict.D_$T.log out/logs/RHE.E_${T}_*.log out/logs/RHE.X_$T.log; then echo "ERROR/SORRY in a module log"; exit 1; fi
+if grep -lE 'sorry|native_decide|ofReduceBool' "$DFILE" RHE/E_${T}_*.lean "RHE/X_$T.lean"; then echo "FORBIDDEN CONSTRUCT in generated source"; exit 1; fi
+if grep -lE "declaration uses 'sorry'|unknown constant|unknown identifier|error:" out/logs/$DMOD.log out/logs/RHE.E_${T}_*.log out/logs/RHE.X_$T.log; then echo "ERROR/SORRY in a module log"; exit 1; fi
 grep -h "depends on axioms" "out/logs/RHE.X_$T.log" | tee "$O/axioms.txt"
 [ "$(wc -l < "$O/axioms.txt")" = 2 ] || { cat "out/logs/RHE.X_$T.log"; echo "axiom lines missing"; exit 1; }
 ! grep -Eq "sorryAx|ofReduceBool|trustCompiler" "$O/axioms.txt" || { echo "AXIOM CHECK FAILED"; exit 1; }
@@ -133,7 +138,7 @@ PY
 # 8. result row
 J1=$(date +%s)
 sumt() { shift; awk 'BEGIN{FS=": "} /User time \(seconds\)/{u+=$2} /System time \(seconds\)/{s+=$2} /Maximum resident/{if($2>m)m=$2} END{printf "%.2f %.2f %d", u, s, m}' "$@"; }
-read DU DS DM <<< "$(sumt x out/time-RHDict.D_$T.txt)"
+read DU DS DM <<< "$(sumt x out/time-$DMOD.txt)"
 read EU ES EM <<< "$(sumt x $(ls out/time-RHE.E_${T}_*.txt))"
 read XU XS XM <<< "$(sumt x out/time-RHE.X_$T.txt)"
 prof() { cat $2 | grep -E "^(\s*)$1" | awk '{v=$NF; if(v ~ /ms$/){sub("ms","",v)} else if(v ~ /s$/){sub("s","",v); v=v*1000}; s+=v} END{printf "%d", s}'; }
