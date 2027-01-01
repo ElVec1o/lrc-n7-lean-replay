@@ -20,7 +20,7 @@ ap.add_argument('--scenario', default='none'); ap.add_argument('--soft', type=fl
 ap.add_argument('--safety', type=float, default=1.2); ap.add_argument('--overhead', type=float, default=420); ap.add_argument('--wave', type=int, default=12)
 ap.add_argument('--leaf-fixed', type=float, default=64); ap.add_argument('--leaf-ms', type=float, default=11.8); ap.add_argument('--split-ms', type=float, default=28.0)
 ap.add_argument('--eng-ms', type=float, default=0.8); ap.add_argument('--eng-bad-ms', type=float, default=9.4); ap.add_argument('--queue-prefix', default='r')
-ap.add_argument('--chain-run', default='CHAIN_RUN'); ap.add_argument('--workflow', default='replay-st7r-prod.yml'); ap.add_argument('--uniform-ms', type=float, default=0.0,
+ap.add_argument('--chain-run', default='CHAIN_RUN'); ap.add_argument('--workflow', default='replay-st7r-recipe.yml'); ap.add_argument('--plan-path', default='data/st7r/plan/jobs.tsv'); ap.add_argument('--neg-every', type=int, default=1); ap.add_argument('--uniform-ms', type=float, default=0.0,
                 help='if >0: cost = uniform_ms*n for every item (the lead\'s headline model, for comparison)')
 a = ap.parse_args()
 SC = {'low': (4.5e8, 229), 'central': (6.49e8, 330), 'high': (1.10e9, 556)}
@@ -99,8 +99,8 @@ with open(a.out + '/queue.tsv', 'w') as o:   # format of SCHED/queues/P0_st7r.ts
     for w in range(1, nw + 1):
         js = [j for j in jobs if j[1] == w]
         prev = '-' if w == 1 else '%s%03d' % (a.queue_prefix, w - 1)
-        o.write('%s%03d\t%s\twave=%d;plan=%s;chain_run=%s;maxpar=%d\t%d\tpending\t-\t%s\t%d jobs, planned max %.1f h, expected %.1f slot-h, %d nodes\n' % (
-            a.queue_prefix, w, a.workflow, w, a.scenario, a.chain_run, a.wave, len(js), prev, len(js), max(j[2] for j in js) / 3600, sum(j[3] for j in js) / 3600, sum(j[4] for j in js)))
+        o.write('%s%03d\t%s\tcells=prod:%s:%d:%d;base_run=%s;rv_run=%s;maxpar=%d\t%d\tpending\t-\t%s\t%d jobs, planned max %.1f h, expected %.1f slot-h, %d nodes\n' % (
+            a.queue_prefix, w, a.workflow, a.plan_path, w, a.neg_every, a.chain_run, a.chain_run, len(js), len(js), prev, len(js), max(j[2] for j in js) / 3600, sum(j[3] for j in js) / 3600, sum(j[4] for j in js)))
 tot_e = sum(j[3] for j in jobs) / 3600; tot_p = sum(j[2] for j in jobs) / 3600
 over = [j for j in jobs if j[2] > a.soft]
 with open(a.out + '/summary.txt', 'w') as o:
