@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-st7r-k2: D3 CI test.  Lean replay of a SLICE (maxtotal nodes) of a SPLIT St7R item (kind-2 witnesses, stub holes as external hypotheses) produced by the kind-2 converter rust/wconv2k with the D3 salt fix.
+#   cells: d3fix (the fixed converter, full replay), d3neg (negative control: root token list truncated, must fail only in the last chunk module at a `by decide +kernel` line),
+#          d3ctl (control: OLD salt scan `saltold=1`, audit gate bypassed, stops after the statement hashes; the summary compares stmt16 / declaration count with d3fix).
+# Triggered ONLY by hand.  Peak concurrency: tools 1, replay max-parallel 2 (summary 1).  The compiled reader base comes from input base_run (artifact st7rbase).
+name: replay-st7r-k2
+on:
+  workflow_dispatch:
+    inputs:
+      item:
+        type: string
+        default: "dd718387b04cb5fb"
+      maxtotal:
+        type: string
+        default: "20000"
+      cells:
+        description: "comma list of d3fix,d3neg,d3ctl"
+        type: string
+        default: "d3fix,d3neg,d3ctl"
+      base_run:
+        type: string
+        default: "52344409053"
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.cells }}
+          ITEM: ${{ inputs.item }}
+          MT: ${{ inputs.maxtotal }}
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json, os
+          sel = os.environ['SEL'].split(','); it = os.environ['ITEM']; mt = os.environ['MT']
+          C = {'d3fix': dict(name='d3fix', neg=0, convx='', allow=0, dry=0), 'd3neg': dict(name='d3neg', neg=1, convx='', allow=0, dry=0), 'd3ctl': dict(name='d3ctl', neg=0, convx='saltold=1', allow=1, dry=1)}
+          js = [dict(C[s], id=it, mt=mt) for s in sel]
+          assert js
+          print('jobs=' + json.dumps(js, separators=(',', ':')))
+          PY
+      - name: build the kind-2 tools (wconv2, rhtools)
+        run: |
+          (cd rust/wconv2k && cargo build --release 2>&1 | tail -2)
+          mkdir -p out/bin && cp rust/wconv2k/target/release/wconv2 rust/wconv2k/target/release/rhtools out/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k2tools
+          path: out/bin
+          retention-days: 7
+
+  replay:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        job: ${{ fromJSON(needs.tools.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: k2tools
+          path: out/bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: unpack tools and the compiled base
+        shell: bash
+        run: |
+          mkdir -p rust/wconv2k/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2k/target/release/; chmod +x rust/wconv2k/target/release/*
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/RH | head -3
+      - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, maxtotal ${{ matrix.job.mt }}, neg ${{ matrix.job.neg }}, convx ${{ matrix.job.convx }})
+        env:
+          CELL: ${{ matrix.job.name }}
+          MAXTOTAL: ${{ matrix.job.mt }}
+          CONVX: ${{ matrix.job.convx }}
+          ALLOWSHARED: ${{ matrix.job.allow }}
+          DRY_FLAG: ${{ matrix.job.dry }}
+        shell: bash
+        run: |
+          date -u +"job_start %FT%TZ"
+          if [ "$DRY_FLAG" = 1 ]; then export DRY=1; fi
+          /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_job_k2.sh "${{ matrix.job.id }}" 3 "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k2r-${{ matrix.job.name }}
+          path: |
+            out-job.log
+            out/st7r/${{ matrix.job.id }}/result.tsv
+            out/st7r/${{ matrix.job.id }}/stages.tsv
+            out/st7r/${{ matrix.job.id }}/axioms.txt
+            out/st7r/${{ matrix.job.id }}/hashes.txt
+            out/st7r/${{ matrix.job.id }}/decl.txt
+            out/st7r/${{ matrix.job.id }}/conv.log
+            out/st7r/${{ matrix.job.id }}/conv.err
+            out/st7r/${{ matrix.job.id }}/mkmod.txt
+            out/st7r/${{ matrix.job.id }}/build.log
+            out/st7r/${{ matrix.job.id }}/neg_errors.txt
+            out/st7r/${{ matrix.job.id }}/audit_shared.txt
+            out/st7r/${{ matrix.job.id }}/E_*.ledger.tsv
+            out/peak-st7r-*.txt
+            out/ledger-st7r-*.tsv
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 30
+
+  summary:
+    needs: replay
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: k2r-*
+          path: out/arts
+      - name: results and the control comparison
+        run: |
+          for f in out/arts/k2r-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
+          for c in d3fix d3neg d3ctl; do echo "== hashes $c"; cat out/arts/k2r-$c/hashes.txt 2>/dev/null; done | tee -a out-summary.txt
+          python3 -I - <<'PY' | tee -a out-summary.txt
+          import os
+          def h(c):
+              p = 'out/arts/k2r-%s/hashes.txt' % c
+              return dict(l.split() for l in open(p)) if os.path.exists(p) else None
+          a, b = h('d3fix'), h('d3ctl')
+          if a and b:
+              print('COMPARE stmt16 equal:', a['stmt16'] == b['stmt16'], a['stmt16'], b['stmt16'])
+              print('COMPARE decls equal:', a['decls'] == b['decls'], a['decls'], b['decls'])
+              print('COMPARE tok16 differ (salt words only):', a['tok16'] != b['tok16'], a['tok16'], b['tok16'])
+              print('COMPARE tokdefs equal:', a['tokdefs'] == b['tokdefs'])
+              print('COMPARE dict16 equal:', a['dict16'] == b['dict16'])
+              assert a['stmt16'] == b['stmt16'] and a['decls'] == b['decls']
+          else: print('COMPARE: cells missing', bool(a), bool(b))
+          PY
+          { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
