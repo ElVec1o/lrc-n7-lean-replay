@@ -22,6 +22,22 @@ grep -E '^(chunks|nodes|PARMAX|AUDIT|DICT|round-trip|K2|FUSED)|salt-misses' "$O/
 grep -q ' errors 0 ' "$O/conv.log" || { tail -5 "$O/conv.log"; echo "CONVERTER ERRORS"; exit 1; }
 grep -E 'AUDIT' "$O/conv.log" | grep -o 'shared [0-9]*' | head -1 > "$O/audit_shared.txt"; cat "$O/audit_shared.txt"
 if [ "$ALLOWSHARED" != 1 ]; then grep -q 'shared 0' "$O/conv.log" || { echo "AUDIT: shared low64 words"; exit 1; }; fi
+if [ "${XONLY:-0}" = 1 ]; then   # test of the external-hypotheses module alone (no dictionary): PAR taken from the converter's PARFIX
+  PARV=$(grep -h 'PARFIX' "$O/conv.log" | head -1 | sed 's/.*PARFIX \[\([0-9, ]*\)\].*/\1/; s/,/ /g'); echo "XONLY PAR: $PARV"; [ -n "$PARV" ]
+  mkdir -p "$O/d"; DICTDIR="$O/d" SPLIT=$SPLITN TOKDEF=1 LINT0=1 "$R" mkmod "E_$T" "D_$T" "RHE/E_$T.lean" "$O"/x/*.qchunk | tee "$O/mkmod.txt" | cut -c1-200
+  python3 -I - "RHE/E_${T}X.lean" "D_$T" "$PARV" "$O/XT.lean" <<'PYX'
+import sys
+src, dm, par, out = sys.argv[1:5]; t = open(src, encoding='utf-8').read()
+t = t.replace('import RHDict.%s\n' % dm, '').replace(' RHDict.%s' % dm, '')
+t = t.replace('\nopen Delta5', '\nopen Delta5', 1)
+i = t.index('\nopen Delta5'); j = t.index('\n', i + 1)
+t = t[:j + 1] + 'def PAR : Par := mkPar %s\n' % par + t[j + 1:]
+open(out, 'w', encoding='utf-8').write(t)
+PYX
+  stage xcheck bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/XT.lean > $O/XT.out 2>&1; echo rc=\$? >> $O/XT.out"
+  head -c 3000 "$O/XT.out"; tail -1 "$O/XT.out" | grep -q 'rc=0' && ! grep -q 'error' "$O/XT.out" || { echo "XONLY FAILED"; exit 1; }
+  echo "ST7R K2 XONLY $ID cell $CELL OK ($(grep -c '^theorem ext_' "$O/XT.lean") ext theorems, $(cat "$O/stages.tsv" | awk '$1=="xcheck"{print $2}') s)"; exit 0
+fi
 "$R" evalmk "$O/d"
 stage eval bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/d/DictEval.lean > $O/d/FT.txt 2> $O/d/FT.err < /dev/null"
 [ -s "$O/d/FT.txt" ] && ! grep -q FAIL "$O/d/FT.txt" || { head -5 "$O/d/FT.err" "$O/d/FT.txt"; echo "DICT EVAL FAILED"; exit 1; }

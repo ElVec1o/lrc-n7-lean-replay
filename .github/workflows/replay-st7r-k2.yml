@@ -37,14 +37,14 @@ jobs:
       - uses: actions/checkout@v4
       - id: m
         env:
-          SEL: ${{ inputs.cells || 'd3fix,d3neg,d3ctl' }}
+          SEL: ${{ inputs.cells || 'd3x' }}
           ITEM: ${{ inputs.item || 'dd718387b04cb5fb' }}
           MT: ${{ inputs.maxtotal || '20000' }}
         run: |
           python3 -I - <<'PY' | tee -a "$GITHUB_OUTPUT"
           import json, os
           sel = os.environ['SEL'].split(','); it = os.environ['ITEM']; mt = os.environ['MT']
-          C = {'d3fix': dict(name='d3fix', neg=0, convx='', allow=0, dry=0), 'd3neg': dict(name='d3neg', neg=1, convx='', allow=0, dry=0), 'd3ctl': dict(name='d3ctl', neg=0, convx='saltold=1', allow=1, dry=1)}
+          C = {'d3fix': dict(name='d3fix', neg=0, convx='', allow=0, dry=0, x=0), 'd3neg': dict(name='d3neg', neg=1, convx='', allow=0, dry=0, x=0), 'd3ctl': dict(name='d3ctl', neg=0, convx='saltold=1', allow=1, dry=1, x=0), 'd3x': dict(name='d3x', neg=0, convx='', allow=0, dry=0, x=1)}
           js = [dict(C[s], id=it, mt=mt) for s in sel]
           assert js
           print('jobs=' + json.dumps(js, separators=(',', ':')))
@@ -95,6 +95,7 @@ jobs:
           CONVX: ${{ matrix.job.convx }}
           ALLOWSHARED: ${{ matrix.job.allow }}
           DRY_FLAG: ${{ matrix.job.dry }}
+          XONLY: ${{ matrix.job.x }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"
@@ -136,7 +137,7 @@ jobs:
       - name: results and the control comparison
         run: |
           for f in out/arts/k2r-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
-          for c in d3fix d3neg d3ctl; do echo "== hashes $c"; cat out/arts/k2r-$c/hashes.txt 2>/dev/null; done | tee -a out-summary.txt
+          for c in d3fix d3neg d3ctl d3x; do echo "== hashes $c"; cat out/arts/k2r-$c/hashes.txt 2>/dev/null; done | tee -a out-summary.txt
           python3 -I - <<'PY' | tee -a out-summary.txt
           import os
           def h(c):
