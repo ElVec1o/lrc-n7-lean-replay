@@ -735,6 +735,9 @@ struct PCert { c: u8, d: i128, mu: Vec<(usize, i128)>, nvec: Vec<i128> }
 static PCERTS: Mutex<Vec<PCert>> = Mutex::new(Vec::new());
 static MAXC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MAXM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// SPLIT_FAST: the packed readers RV/RD require, for every inline kind-0 witness token u, 4*(sc*(u+1)+sc+1+sc*j) < beta = 2^BE (WLeafRV2 tokOK), and the header conditions of hdrOKV;
+// WITNEED = the largest such value seen (rd=1 only); write_chunk raises BE to bitsof(WITNEED).  Without it a Par whose BE comes from the row coefficients alone can reject a kind-0 witness at the reader.
+static WITNEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn track(f: &F) { let mut m = 0u64; for t in 0..=NVMAX { let a = f[t].unsigned_abs(); m = m.max(a.min(u64::MAX as u128) as u64); } MAXC.fetch_max(m, std::sync::atomic::Ordering::Relaxed); }
 fn certify_n(rows: &[F], g: &F, nv: usize, lc: &LpCtx) -> Option<usize> {
     let (m, w, nc) = (lc.m, lc.w, lc.nc);
@@ -984,11 +987,13 @@ fn push_cert_v(t: &mut Vec<i128>, c: &Cert, rows: &[F], g: &F, nv: usize, rt: &m
     Ok(())
 }
 
-struct Plan { empty: bool, k2: bool, facets: Vec<(usize, [Option<F>; 3])> }
+struct DomPlan { astar: Vec<usize>, bstar: Vec<usize>, ia: Vec<usize>, ib: Vec<usize>, p1: Vec<Option<F>>, p2: Vec<Option<F>>, cores: Vec<Vec<F>> }
+struct Plan { empty: bool, k2: bool, facets: Vec<(usize, [Option<F>; 3])>, dom: Option<DomPlan> }
+static DOMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Default)]
 struct Cnt { nodes: u64, leaves: u64, empty_leaves: u64, lem: u64, lem_cheap: u64, facets: u64, slot_uses: u64, holes: u64, cuts: u64, dead: u64,
-    dom_leaves: u64, asz: [u64; 8], bsz: [u64; 8], dom_fail: u64, close1: u64, close2: u64, k2_leaves: u64, k2_facets: u64, k_hist: [u64; 8], lem_by_k: [u64; 8], leaves_by_k: [u64; 8], kmax: usize, kalive_sum: u64, lemma_forms_leaf: u64 }
+    dom_leaves: u64, asz: [u64; 8], bsz: [u64; 8], dom_fail: u64, close1: u64, close2: u64, k2_leaves: u64, k2_facets: u64, k_hist: [u64; 8], lem_by_k: [u64; 8], leaves_by_k: [u64; 8], kmax: usize, kalive_sum: u64, lemma_forms_leaf: u64, rd_leaves: u64, rd_fallback: u64 }
 
 struct Gx<'a> {
     st: &'a St, bufs: Vec<Vec<u8>>, jobs: VecDeque<Job>, next_id: u64, maxnodes: usize,
@@ -1036,7 +1041,7 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
     let mut fi = vec![vec![None; n1]; n1]; { let mut c = nval; for a in 0..n1 { for b in 0..n1 { if a == b && jz { continue; } fi[a][b] = Some(c); c += 1; } } if c != fs.len() { return Err("facet count mismatch".into()); } }
     // empty cell?
     for i in 0..fs.len() { if cuts.contains(&i) || lin_zero(&fs[i]) { continue; }
-        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, k2: false, facets: vec![] }); } _ => {} }
+        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, k2: false, facets: vec![], dom: None }); } _ => {} }
         break; }
     let mut dl = vec![vec![false; n1]; n1]; let mut du = vec![vec![false; n1]; n1];
     for a in 0..n1 { for b in 0..n1 { if a == b { continue; }
@@ -1053,7 +1058,40 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
     let (astar, ra) = pick(&dl); let (bstar, rb) = pick(&du);
     gx.c.dom_leaves += 1; gx.c.asz[astar.len().min(7)] += 1; gx.c.bsz[bstar.len().min(7)] += 1;
     // plan: facet i = p1(a) + p2(b) + core(x, y)
-    let mut plan = Plan { empty: false, k2: false, facets: vec![] };
+    if DOMON.load(std::sync::atomic::Ordering::Relaxed) {
+        // direct dominance leaf (flag 6): needs EVERY core (A*[i], B*[j]) provable on the leaf cell
+        // SPLIT_FAST: the LP context and the pivot counter are restored when the attempt fails, so that the classic path below sees exactly the state it would have seen without rd=1
+        // (certify_n depends on the warm-start basis; without the restore a later form could fail to certify: 'lemma form not provable on the leaf cell', chunk 172 of dd718387)
+        let lc_save = gx.lc.clone(); let piv_save = piv;
+        let mut cores = vec![vec![zero(); bstar.len()]; astar.len()]; let mut ok = true;
+        'oc: for (ii, &x) in astar.iter().enumerate() { for (jj, &y) in bstar.iter().enumerate() {
+            let g = sub(&ups[y], &lows[x]);
+            if try_prove(rows, &g, nv, &mut gx.lc, true, &mut piv).is_none() { ok = false; break 'oc; }
+            cores[ii][jj] = g; } }
+        if ok {
+            let ia: Vec<usize> = (0..n1).map(|a| astar.iter().position(|&x| x == ra[a]).unwrap()).collect();
+            let ib: Vec<usize> = (0..n1).map(|b| bstar.iter().position(|&y| y == rb[b]).unwrap()).collect();
+            let p1: Vec<Option<F>> = (0..n1).map(|a| if ra[a] != a { Some(sub(&lows[ra[a]], &lows[a])) } else { None }).collect();
+            let p2: Vec<Option<F>> = (0..n1).map(|b| if rb[b] != b { Some(sub(&ups[b], &ups[rb[b]])) } else { None }).collect();
+            let mut vf: Vec<(usize, [Option<F>; 3])> = vec![];
+            for i in 0..nval { if cuts.contains(&i) { continue; } vf.push((i, [Some(fs[i]), None, None])); }
+            let mut forms: Vec<F> = vec![];
+            let mut add = |g: &F, forms: &mut Vec<F>| { if !forms.contains(g) { forms.push(*g); } };
+            for g in p1.iter().flatten() { add(g, &mut forms); } for g in p2.iter().flatten() { add(g, &mut forms); }
+            for r in &cores { for g in r { add(g, &mut forms); } } for (_, fr) in &vf { for g in fr.iter().flatten() { add(g, &mut forms); } }
+            let mut okv = true;
+            for g in &forms { if try_prove(rows, g, nv, &mut gx.lc, true, &mut piv).is_none() { okv = false; break; } }
+            if okv {
+                gx.c.lemma_forms_leaf += forms.len() as u64; gx.c.rd_leaves += 1;
+                for g in forms { let r = min_prefix(gx, rows, &g).max(gx.n0); let id = if r == 0 { 0 } else { ids[r - 1] }; if gx.placed.insert((g, id)) { gx.place.entry(id).or_default().push(g); } }
+                gx.piv += piv;
+                return Ok(Plan { empty: false, k2: false, facets: vf, dom: Some(DomPlan { astar: astar.clone(), bstar: bstar.clone(), ia, ib, p1, p2, cores }) });
+            }
+        }
+        gx.lc = lc_save; piv = piv_save;
+        gx.c.rd_fallback += 1;
+    }
+    let mut plan = Plan { empty: false, k2: false, facets: vec![], dom: None };
     let mut where_ab: Vec<Option<(usize, usize)>> = vec![None; fs.len()];
     for a in 0..n1 { for b in 0..n1 { if let Some(i) = fi[a][b] { where_ab[i] = Some((a, b)); } } }
     for i in 0..fs.len() { if cuts.contains(&i) { continue; }
@@ -1097,6 +1135,11 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
             let (fs, wt, parts) = read_wit(gx.st, rd)?;
             let pa_o: Option<Parts0> = parts; // K2: kind 2 (cluster witness) has no kind-0 parts: its leaf is the flag-0 leaf (leafQ), exactly as GEN_M23/wconv
             for f in &fs { track(f); }
+            if emit && DOMON.load(std::sync::atomic::Ordering::Relaxed) && wt[0] == 0 {
+                let sc = gx.st.sc; let wi = wt[3] as usize; let j = gx.st.wins[wi].0 as i128; let mut need: i128 = 0;
+                for &u in &wt[4..] { let v = 4 * (sc * (u + 1) + sc + 1 + sc * j); if v > need { need = v; } }
+                WITNEED.fetch_max(need.min(u64::MAX as i128) as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             if emit { toks.push(1); if DICTON.load(std::sync::atomic::Ordering::Relaxed) { let j = dict_index(&wt); toks.push(j as i128); } else { toks.extend(wt.iter()); } }
             let base = rows.len(); let mut cuts: Vec<usize> = Vec::new(); let mut lastrow: Option<F> = None;
             loop {
@@ -1152,11 +1195,11 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                         }
                         if flag != 0 { return Err("bad close flag".into()); }
                         if gx.mode == 1 {
-                            let plan = match &pa_o { Some(pa) => analyze_leaf(gx, rows, ids, &fs, &cuts, pa)?, None => Plan { empty: false, k2: true, facets: vec![] } };
+                            let plan = match &pa_o { Some(pa) => analyze_leaf(gx, rows, ids, &fs, &cuts, pa)?, None => Plan { empty: false, k2: true, facets: vec![], dom: None } };
                             gx.plans.push(plan);
                         } else {
                             gx.c.leaves += 1;
-                            let (pempty, pk2, pfac) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.k2, p.facets.clone()) }; gx.leafctr += 1;
+                            let (pempty, pk2, pfac, pdom) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.k2, p.facets.clone(), p.dom.as_ref().map(|d| (d.astar.clone(), d.bstar.clone(), d.ia.clone(), d.ib.clone(), d.p1.clone(), d.p2.clone(), d.cores.clone()))) }; gx.leafctr += 1;
                             if pk2 {
                                 // flag-0 leaf: one certificate token per facet that was not cut (leafQ / fkQ), against the current rows
                                 gx.c.k2_leaves += 1;
@@ -1174,6 +1217,25 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                                 toks.push(3); toks.push(5); push_cert_v(toks, &c, rows, &zero(), nv, &mut gx.rt)?;
                             } else {
                                 let klen = gx.kst.len(); let mut digits: Vec<u32> = vec![];
+                                if let Some((astar, bstar, ia, ib, p1, p2, cores)) = &pdom {
+                                    let slot = |gx: &Gx, g: &Option<F>| -> Result<u32, String> { match g { None => Ok(0), Some(g) => { let pos = gx.kst.iter().rposition(|x| x == g).ok_or("lemma form not in K at the leaf")?; let s = (klen - pos) as u32; if s > 65535 { return Err("slot too large".into()); } Ok(s) } } };
+                                    let m = pa.lows.len();
+                                    if m > 65535 { return Err("too many lows".into()); }
+                                    digits.push(astar.len() as u32); digits.push(bstar.len() as u32);
+                                    for &x in astar { digits.push(x as u32); } for &y in bstar { digits.push(y as u32); }
+                                    for a in 0..m { digits.push(ia[a] as u32); digits.push(slot(gx, &p1[a])?); }
+                                    for b in 0..m { digits.push(ib[b] as u32); digits.push(slot(gx, &p2[b])?); }
+                                    for r in cores { for g in r { digits.push(slot(gx, &Some(*g))?); } }
+                                    for (i, fr) in &pfac {
+                                        let mut sum = [0i128; NVMAX + 1]; let mut sl = [0u32; 3];
+                                        for (q, f) in fr.iter().enumerate() { sl[q] = slot(gx, f)?; if let Some(g) = f { for t in 0..=NVMAX { sum[t] += g[t]; } gx.c.slot_uses += 1; } }
+                                        if sum != fs[*i] { return Err("round trip: val facet is not the sum of its K rows".into()); }
+                                        for q in 0..3 { digits.push(sl[q]); } gx.c.facets += 1;
+                                    }
+                                    gx.c.kalive_sum += klen as u64;
+                                    let mut ps = PSLOTS.lock().unwrap(); ps.push(digits);
+                                    toks.push(3); toks.push(6); toks.push((1i128 << 102) + (ps.len() - 1) as i128);
+                                } else {
                                 for (i, fr) in &pfac {
                                     let mut sum = [0i128; NVMAX + 1]; let mut sl = [0u32; 3];
                                     for (q, f) in fr.iter().enumerate() {
@@ -1189,6 +1251,7 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                                 gx.c.kalive_sum += klen as u64;
                                 let mut ps = PSLOTS.lock().unwrap(); ps.push(digits);
                                 toks.push(3); toks.push(4); toks.push((1i128 << 102) + (ps.len() - 1) as i128);
+                                }
                             }
                             }
                         }
@@ -1244,7 +1307,7 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
     let pc = PCERTS.lock().unwrap(); let pl = PLEMS.lock().unwrap(); let ps = PSLOTS.lock().unwrap(); let ptl = PTL.lock().unwrap();
     for r in rows { track(r); }
     let maxc = MAXC.load(std::sync::atomic::Ordering::Relaxed); let maxm = MAXM.load(std::sync::atomic::Ordering::Relaxed);
-    let be = bitsof(maxc as u128) + 2; let mb = bitsof(maxm as u128).max(1);
+    let be = (bitsof(maxc as u128) + 2).max(bitsof(WITNEED.load(std::sync::atomic::Ordering::Relaxed) as u128)); let mb = bitsof(maxm as u128).max(1);
     let maxj = pc.iter().flat_map(|c| c.mu.iter().map(|p| p.0)).max().unwrap_or(0).max(rows.len());
     let ib = bitsof(maxj as u128).max(1);
     let mut w = (mb + be + 16).max(be + 18).max(16); w = (w + 7) / 8 * 8;
@@ -1435,6 +1498,11 @@ fn main() {
     if get("fused").is_some() && get("saltplan").map(|v| v != "0").unwrap_or(true) && get("saltold").is_none() { SALTPLANON.store(true, std::sync::atomic::Ordering::Relaxed); }
     if let Some(v) = get("mbx") { *MBX.lock().unwrap() = Some(v); }
     if get("saltold").is_some() { SALTOLD.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("rd").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed);
+        // hdrOKV: 4 * (2^(n+1) + 3 sc + 6 n) < beta and 4 |a8|, 4 |b8| < beta for every window
+        let mut v: i128 = 4 * ((1i128 << (hdr.n + 1)) + 3 * hdr.sc + 6 * hdr.n as i128);
+        for w in &hdr.wins { v = v.max(4 * w.1.abs()).max(4 * w.2.abs()); }
+        WITNEED.fetch_max(v.min(u64::MAX as i128) as u64, std::sync::atomic::Ordering::Relaxed); }
     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
@@ -1518,7 +1586,7 @@ fn main() {
     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
     eprintln!("SALT search: {:.2} s, {} variants examined (fast path only)", SALTNS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9, SALTVAR.load(std::sync::atomic::Ordering::Relaxed));
     println!("K2 leaves {} facets {} stubs {} plan-clashes {} salt-misses {} bigcert-fixed {} bigcert-left {}", c.k2_leaves, c.k2_facets, nstubs, SALTPLANCLASH.load(std::sync::atomic::Ordering::Relaxed), SALTMISS.load(std::sync::atomic::Ordering::Relaxed), BIGFIX.load(std::sync::atomic::Ordering::Relaxed), BIGLEFT.load(std::sync::atomic::Ordering::Relaxed));
-    println!("close1 {} close2 {}", c.close1, c.close2); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
+    println!("close1 {} close2 {} rd_leaves {} rd_fallback {}", c.close1, c.close2, c.rd_leaves, c.rd_fallback); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
         c.nodes, c.leaves, c.empty_leaves, c.cuts, c.dead, c.holes, c.lem, c.lem as f64 / c.leaves.max(1) as f64, c.lem_cheap, c.facets, c.slot_uses, c.dom_leaves, c.asz, c.bsz, c.dom_fail, c.leaves_by_k, c.kalive_sum as f64 / (c.leaves - c.empty_leaves).max(1) as f64);
     println!("round-trip: certificates decoded and re-verified {} ; outside the lane bounds {} ; pass-1 lp pivots {}", gx.rt.0, gx.rt.1, gx.piv);
     println!("PARMAX {:?}", *PARMAX.lock().unwrap());

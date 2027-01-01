@@ -47,6 +47,7 @@ def groups():
     G['l26-base'] = [D5 + 'N7.M1.Casc', D5 + 'N7.M1.Gen.Core']   # base of the L26 cluster replay; its closure contains the generated GenST5.ST5L483_* modules (built by the base job from the stored seed, line 483)
     G['st7r-rv'] = [D5 + 'N7.WLeafRV12']   # packed verified reader RV0..RV11 + bridge RV12 on top of st7r-base (plan.py list-minus st7r-rv st7r-base)
     G['st7r-rd'] = [D5 + 'N7.WLeafRD2']   # DIRECT_LEAF: dominance leaf (flag 6) reader RD0..RD2 on top of st7r-rv (plan.py list-minus st7r-rd st7r-rv)
+    G['st7r-rk'] = [D5 + 'N7.WLeafRK0']   # SPLIT_FAST: mixed walker (kind-0 RD leaf + kind-2 reader) on top of st7r-rd (plan.py list-minus st7r-rk st7r-rd)
     G['st7r-base'] = [D5 + 'N7.M1.RH.RH3', D5 + 'N7.M1.RH.TokDef', D5 + 'N7.M1.M1A', D5 + 'N7.WLeafRHdr']   # base of the St7R replay pilot (replay reader RH0..RH3 with the witness dictionary, tokdef); generated RHDict/RHE modules are not in git
     return G
 

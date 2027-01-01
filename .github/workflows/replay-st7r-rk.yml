@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# replay-st7r-rk: SPLIT_FAST.  OLD split path (dictionary reader, kind-2 converter with D3 salt fix, indexed ExtAll) against the NEW mixed path (WLeafRK0 chunk_closedRK: kind-0 nodes with the dominance leaf flag 6,
+#   kind-2 nodes with the verified kind-2 reader, no dictionary) on the SAME slice (first maxtotal nodes) of a split item, in ONE run, same statement gate modulo the Par-encoded literals.
+#   cells: old (st7r_job_k2.sh), new (st7r_job_rk.sh), newneg (negative control: root token list truncated, must fail only in the last chunk module at a `by decide +kernel` line).
+# Triggered ONLY by a push of scripts/ci/rk_trigger.txt to branch splitfast (dispatch needs the file on the default branch).  Peak concurrency: tools 1, rkchain 1, replay max-parallel 3, summary 1.
+# The compiled reader base, the RV chain and the RD chain come from artifacts of earlier runs (inputs base_run, rv_run, rd_run); WLeafRK0 is compiled in job rkchain on top of them.
+name: replay-st7r-rk
+on:
+  push:
+    branches: [splitfast]
+    paths: ['scripts/ci/rk_trigger.txt']
+  workflow_dispatch:
+    inputs:
+      item:
+        type: string
+        default: "dd718387b04cb5fb"
+      maxtotal:
+        type: string
+        default: "20000"
+      cells:
+        description: "comma list of old,new,newneg"
+        type: string
+        default: "old,new,newneg"
+      base_run:
+        type: string
+        default: "52344409053"
+      rv_run:
+        type: string
+        default: "52880981433"
+      rd_run:
+        type: string
+        default: "53177340510"
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.cells || 'old,new,newneg' }}
+          ITEM: ${{ inputs.item || 'dd718387b04cb5fb' }}
+          MT: ${{ inputs.maxtotal || '20000' }}
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json, os
+          sel = os.environ['SEL'].split(','); it = os.environ['ITEM']; mt = os.environ['MT']
+          C = {'old': dict(name='old', kind='old', neg=0), 'new': dict(name='new', kind='rk', neg=0), 'newneg': dict(name='newneg', kind='rk', neg=1)}
+          js = [dict(C[s], id=it, mt=mt) for s in sel]
+          assert js
+          print('jobs=' + json.dumps(js, separators=(',', ':')))
+          PY
+      - name: build the kind-2 tools (wconv2, rhtools)
+        run: |
+          (cd rust/wconv2k && cargo build --release 2>&1 | tail -2)
+          mkdir -p out/bin && cp rust/wconv2k/target/release/wconv2 rust/wconv2k/target/release/rhtools out/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rktools
+          path: out/bin
+          retention-days: 7
+
+  rkchain:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run || '52344409053' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rrv
+          path: out/rv
+          run-id: ${{ inputs.rv_run || '52880981433' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rrd
+          path: out/rdart
+          run-id: ${{ inputs.rd_run || '53177340510' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: unpack base, rv chain, rd chain; build WLeafRK0
+        shell: bash
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean && tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean && tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean
+          python3 scripts/ci/plan.py list-minus st7r-rk st7r-rd > out-rk.txt; mkdir -p out; mv out-rk.txt out/list-st7r-rk.txt; cat out/list-st7r-rk.txt
+          scripts/ci/build.sh out/list-st7r-rk.txt st7r-rk 2>&1 | tee out/rk-build.log
+          grep -h -A3 "depends on axioms" out/logs/LRSpectrumFull.Delta5.N7.WLeafRK0.log | tee out/rk-axioms.txt
+          tar czf out/st7r-rk.tar.gz -C .lake/build/lib/lean $(cd .lake/build/lib/lean && find LRSpectrumFull/Delta5/N7 -maxdepth 1 -name 'WLeafRK*' | sort)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7rrk
+          path: |
+            out/st7r-rk.tar.gz
+            out/rk-build.log
+            out/rk-axioms.txt
+            out/ledger-st7r-rk.tsv
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+  replay:
+    needs: [tools, rkchain]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        job: ${{ fromJSON(needs.tools.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: rktools
+          path: out/bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run || '52344409053' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rrv
+          path: out/rv
+          run-id: ${{ inputs.rv_run || '52880981433' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rrd
+          path: out/rdart
+          run-id: ${{ inputs.rd_run || '53177340510' }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: st7rrk
+          path: out/rkart
+      - name: unpack tools, base, chains
+        shell: bash
+        run: |
+          mkdir -p rust/wconv2k/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2k/target/release/; chmod +x rust/wconv2k/target/release/*
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean && tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean && tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean && tar xzf out/rkart/st7r-rk.tar.gz -C .lake/build/lib/lean
+          ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -E 'WLeafR[DK]' | head
+      - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, maxtotal ${{ matrix.job.mt }}, kind ${{ matrix.job.kind }}, neg ${{ matrix.job.neg }})
+        env:
+          CELL: ${{ matrix.job.name }}
+          MAXTOTAL: ${{ matrix.job.mt }}
+        shell: bash
+        run: |
+          date -u +"job_start %FT%TZ"
+          if [ "${{ matrix.job.kind }}" = old ]; then S=scripts/ci/st7r_job_k2.sh; else S=scripts/ci/st7r_job_rk.sh; fi
+          /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash $S "${{ matrix.job.id }}" 3 "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rkr-${{ matrix.job.name }}
+          path: |
+            out-job.log
+            out/st7r/${{ matrix.job.id }}/result.tsv
+            out/st7r/${{ matrix.job.id }}/stages.tsv
+            out/st7r/${{ matrix.job.id }}/axioms.txt
+            out/st7r/${{ matrix.job.id }}/hashes.txt
+            out/st7r/${{ matrix.job.id }}/decl.txt
+            out/st7r/${{ matrix.job.id }}/gate_rk.txt
+            out/st7r/${{ matrix.job.id }}/conv.log
+            out/st7r/${{ matrix.job.id }}/conv.err
+            out/st7r/${{ matrix.job.id }}/mkmod.txt
+            out/st7r/${{ matrix.job.id }}/build.log
+            out/st7r/${{ matrix.job.id }}/neg_errors.txt
+            out/st7r/${{ matrix.job.id }}/audit_shared.txt
+            out/st7r/${{ matrix.job.id }}/E_*.ledger.tsv
+            out/logs/RHE.*.log
+            out/logs/RHDict.*.log
+            out/peak-st7r-*.txt
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 30
+
+  summary:
+    needs: replay
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rkr-*
+          path: out/arts
+      - name: results and the old-vs-new gate
+        run: |
+          for f in out/arts/rkr-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
+          for c in old new; do echo "== conv $c"; grep -E '^(nodes|K2|close1|PARMAX|FUSED PARMAX|DICT|AUDIT)' out/arts/rkr-$c/conv.log 2>/dev/null | cut -c1-260; done | tee -a out-summary.txt
+          if [ -f out/arts/rkr-old/decl.txt ] && [ -f out/arts/rkr-new/decl.txt ]; then
+            WO=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw out/arts/rkr-old/conv.log); WN=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw out/arts/rkr-new/conv.log)
+            echo "W old $WO new $WN" | tee -a out-summary.txt
+            python3 -I scripts/ci/st7r_stmt_gate_rk.py cmp out/arts/rkr-old/decl.txt "$WO" out/arts/rkr-new/decl.txt "$WN" 2>&1 | tee -a out-summary.txt
+          else echo "GATE: cells missing" | tee -a out-summary.txt; fi
+          { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

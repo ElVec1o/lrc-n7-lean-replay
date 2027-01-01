@@ -164,6 +164,13 @@ fn mkmod(args: &[String]) {
         holes_of.push(hv);
     }
     let ext_mode = !exts.is_empty();
+    // READER MODE `RK:<parmod>` (SPLIT_FAST): mixed reader (WLeafRK0 `chunk_closedRK`): kind-0 witnesses inline with the extension digits and the dominance leaf,
+    // kind-2 witnesses inline with the verified kind-2 reader; no dictionary. Par/UL live in the module RHE.<parmod>; external holes as in the dictionary mode.
+    let rk = dm.starts_with("RK:"); let parmod = if rk { dm[3..].to_string() } else { String::new() };
+    if rk {
+        let ps = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n/-! RK reader: Par of the item ({nr} chunks), header check hdrOKV. -/\nset_option Elab.async false\nset_option linter.all false\nnamespace RHE.{pm}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1\ndef PAR : Par := mkPar {a} {b} {c} {d} {e}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {a} {b} {c} {d} {e} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\ntheorem HDRV : hdrOKV hdrSt7R PAR = true := by decide +kernel\nend RHE.{pm}\n", nr = cs.len(), pm = parmod, a = par0[0], b = par0[1], c = par0[2], d = par0[3], e = par0[4]);
+        std::fs::write(format!("{}/{}.lean", std::path::Path::new(out).parent().unwrap().display(), parmod), ps).unwrap();
+    }
     if ext_mode && dm == "-" { eprintln!("external holes need the dictionary reader (dm != -)"); std::process::exit(10); }
     let roots: Vec<usize> = (0..cs.len()).filter(|&i| !referenced.contains_key(&cs[i].id)).collect();
     if roots.len() != 1 { eprintln!("expected exactly one root chunk, found {}", roots.len()); std::process::exit(9); }
@@ -196,8 +203,8 @@ fn mkmod(args: &[String]) {
             if big { writeln!(projs, "theorem ext_{} (h : ExtAll) : Good PAR (GoalW hdrSt7R) EXT_{} := h {} (by decide +kernel)", nm(&e.key), nm(&e.key), i).unwrap(); continue; }
             let mut pr = String::from("h"); for _ in 0..i { pr.push_str(".2"); } if i + 1 < n { pr.push_str(".1"); }
             writeln!(projs, "theorem ext_{} (h : ExtAll) : Good PAR (GoalW hdrSt7R) EXT_{} := by\n  unfold ExtAll at h\n  exact {}", nm(&e.key), nm(&e.key), pr).unwrap(); }
-        let xs = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport RHDict.{dm}\n/-! K2 external hypotheses of {md}: {n} cells ({} item, {} stub, {} UNRES). `ExtAll` is the conjunction of their `Good` statements; every chunk theorem of the module takes `hX : ExtAll`.\n   Item and stub hypotheses are discharged by the closed theorem of the child item/subtree (same Par, same cell literal: see the ledger); UNRES hypotheses are open cells of the stream and are NOT discharged anywhere. -/\nset_option Elab.async false\nset_option linter.all false\nset_option maxRecDepth 100000\nnamespace RHE.{xname}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 RHDict.{dm}\n\n{defs}\ndef ExtAll : Prop := {ea}\n\n{projs}\nend RHE.{xname}\n",
-            exts.iter().filter(|e| e.kind == "item").count(), exts.iter().filter(|e| e.kind == "stub").count(), exts.iter().filter(|e| e.kind == "unres").count(), md = md, n = n, dm = dm, xname = xname, defs = defs, ea = ea, projs = projs);
+        let xs = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\n{xim}/-! K2 external hypotheses of {md}: {n} cells ({} item, {} stub, {} UNRES). `ExtAll` is the conjunction of their `Good` statements; every chunk theorem of the module takes `hX : ExtAll`.\n   Item and stub hypotheses are discharged by the closed theorem of the child item/subtree (same Par, same cell literal: see the ledger); UNRES hypotheses are open cells of the stream and are NOT discharged anywhere. -/\nset_option Elab.async false\nset_option linter.all false\nset_option maxRecDepth 100000\nnamespace RHE.{xname}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {xop}\n\n{defs}\ndef ExtAll : Prop := {ea}\n\n{projs}\nend RHE.{xname}\n",
+            exts.iter().filter(|e| e.kind == "item").count(), exts.iter().filter(|e| e.kind == "stub").count(), exts.iter().filter(|e| e.kind == "unres").count(), md = md, n = n, xim = if rk { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n", parmod) } else { format!("import RHDict.{}\n", dm) }, xop = if rk { format!("RHE.{}", parmod) } else { format!("RHDict.{}", dm) }, xname = xname, defs = defs, ea = ea, projs = projs);
         std::fs::write(format!("{}/{}.lean", outdir.display(), xname), xs).unwrap(); mods.push(xname.clone());
         let mut lg = String::from("key\tkind\tcell_fnv64\tcell_hexdigits\tparent_chunk\tdischarged_by\n"); let mut cl = String::new();
         for e in &exts { let by = match e.kind { "item" => format!("closed theorem item_good of item {} (same Par, T0 literal equal)", &e.key[1..]), "stub" => format!("closed theorem of the unexpanded subtree rooted at chunk {}", &e.key[1..]), _ => "NOTHING: open UNRES cell of the stream".to_string() };
@@ -215,7 +222,9 @@ fn mkmod(args: &[String]) {
             let hs = holes_of[i].iter().map(|h| match h { Hole::Local(h) => format!("{}T0_{}", q(*h), h), Hole::Ext(e) => format!("EXT_{}", nm(&exts[*e].key)) }).collect::<Vec<_>>().join(", ");
             let mut hch = String::from("(fun T hT => by simp at hT)");
             for h in holes_of[i].iter().rev() { hch = match h { Hole::Local(h) => format!("(List.forall_mem_cons.2 ⟨{}good_{} hC{}, {}⟩)", q(*h), h, hxa, hch), Hole::Ext(e) => format!("(List.forall_mem_cons.2 ⟨ext_{} hX, {}⟩)", nm(&exts[*e].key), hch) }; }
-            if dm == "-" {
+            if rk {
+                writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL){hxd} : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRK hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr, hxd = hxd).unwrap();
+            } else if dm == "-" {
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRH4 hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
             } else {
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL){hxd} : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRHD hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L DICT DICT_chk 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr, hxd = hxd).unwrap(); }
@@ -236,8 +245,8 @@ namespace RHE.{mn}
 open Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {opn}
 {pre}{body}{tail}end RHE.{mn}
 {pa}"#, tk = if tokdef { "import LRSpectrumFull.Delta5.N7.M1.RH.TokDef\n" } else { "" }, dm = dm, mn = mname(k), nch = nch, tot = tot, nd = nd, nch_all = cs.len(), nodes = nodes, lint = if lint0 { "set_option linter.all false" } else { "" }, body = body, tail = tail, pa = pa, imps = imps,
-          imp = if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if dm == "-" { String::new() } else if ext_mode { format!("RHDict.{} RHE.{}", dm, xname) } else { format!("RHDict.{}", dm) },
-          pre = if dm == "-" { format!("def PAR : Par := mkPar {} {} {} {} {}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {} {} {} {} {} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\n\n", par0[0], par0[1], par0[2], par0[3], par0[4], par0[0], par0[1], par0[2], par0[3], par0[4]) } else { String::new() });
+          imp = if rk { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n", parmod) } else if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if rk { if ext_mode { format!("RHE.{} RHE.{}", parmod, xname) } else { format!("RHE.{}", parmod) } } else if dm == "-" { String::new() } else if ext_mode { format!("RHDict.{} RHE.{}", dm, xname) } else { format!("RHDict.{}", dm) },
+          pre = if rk { String::new() } else if dm == "-" { format!("def PAR : Par := mkPar {} {} {} {} {}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {} {} {} {} {} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\n\n", par0[0], par0[1], par0[2], par0[3], par0[4], par0[0], par0[1], par0[2], par0[3], par0[4]) } else { String::new() });
         let path = if split == usize::MAX { out.to_string() } else { format!("{}/{}.lean", outdir.display(), mname(k)) };
         std::fs::write(&path, s).unwrap(); mods.push(mname(k));
     }
