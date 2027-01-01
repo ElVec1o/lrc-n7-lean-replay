@@ -27,7 +27,25 @@ RD = [c('a945_rd_fmn200', 'a945', 3, 40, 0, 0, 0, 'rd', 1, 0, 200), c('adc8_rdne
 BR = [c(it + '_' + r + '_fmn200', it, 3, 40, 0, 0, 0, r, 1, 0, 200) for it in ('d591', 'p252') for r in ('rv', 'rd')]
 # production default: the dominance reader (rd), fused conversion, maxnodes 200, 3 workers; cell name prod_<item>
 PROD = [c('prod_' + it, it, 3, 40, 0, 0, 0, 'rd', 1, 0, 200) for it in ('adc8', 'd591', 'p252', 'a945')]
+# ST7R_PROD (2027-01-02): production cells.  `prod:PLANFILE:WAVE[:NEGEVERY]` = every job of wave WAVE of a plan file written by scripts/ci/st7r_pack.py (columns job wave planned_s expected_s nodes n_items kinds ids synthetic);
+# a job runs scripts/ci/st7r_prod_job.sh (engine regeneration + RD replay of each listed item); the first job of every NEGEVERY-th wave (default 1 = every wave) also runs the negative control.
+# `prodsmoke` = one job with the smallest pilot item adc8c48c3215215c plus the negative control (chain + driver smoke test, about 0.15 slot-h).
+def prodjobs(plan, wave, negevery):
+    jobs = []
+    for l in open(plan).read().split('\n')[1:]:
+        t = l.split('\t')
+        if len(t) < 9 or int(t[1]) != wave: continue
+        jobs.append({'name': t[0], 'ids': t[7], 'id': t[7].split(',')[0], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'rd', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0})
+    assert jobs, 'no jobs for wave %d in %s' % (wave, plan)
+    if negevery and wave % negevery == 1 % negevery: jobs[0]['negfirst'] = 1
+    return jobs
 sel = sys.argv[1] if len(sys.argv) > 1 else 'all'
+if sel.startswith('prod:'):
+    f = sel.split(':'); js = prodjobs(f[1], int(f[2]), int(f[3]) if len(f) > 3 else 1)
+    print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=%d' % len(js)); sys.exit(0)
+if sel == 'prodsmoke':
+    js = [{'name': 'smoke', 'ids': IT['adc8'], 'id': IT['adc8'], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'rd', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 1}]
+    print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
 js = J if sel == 'all' else [j for j in J + RV + FU + RD + BR + PROD if j['name'] in sel.split(',')]
 assert js, 'no job selected'
 print('jobs=' + json.dumps(js, separators=(',', ':')))

@@ -19,8 +19,8 @@ set -eo pipefail
 ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-rd}"; FUSED="${FUSED:-0}"; ASYNC_ARG="${ASYNC:-0}"; unset ASYNC; MAXN="${MAXN:-100}"; LEANFL="${LEANFL:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
-SRC="data/st7r_pilot/it_$ID"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
-cp data/st7r_pilot/hdr.txt "$O/it/hdr.txt"; cp "$SRC"/items/* "$O/it/items/"; cp "$SRC"/pieces/* "$O/it/pieces/"; cp "$SRC"/done.log "$SRC"/queue.log "$SRC"/seed.done "$O/it/"
+SRC="${SRCDIR:-data/st7r_pilot/it_$ID}"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
+cp "${HDRFILE:-data/st7r_pilot/hdr.txt}" "$O/it/hdr.txt"; cp "$SRC"/items/* "$O/it/items/"; cp "$SRC"/pieces/* "$O/it/pieces/"; cp "$SRC"/done.log "$SRC"/queue.log "$SRC"/seed.done "$O/it/"
 W="rust/wconv2/target/release/wconv2"; R="rust/wconv2/target/release/rhtools"
 OUT=.lake/build/lib/lean; LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"
 case "$(uname)" in Darwin) TV='-l' ;; *) TV='-v' ;; esac
@@ -108,6 +108,20 @@ dd = hashlib.sha256(open(sys.argv[3], 'rb').read()).hexdigest()[:16]
 open(O + '/hashes.txt', 'w').write('stmt16 %s\ntok16 %s\ndict16 %s\ndecls %d\ntokdefs %d\n' % (h(dec), h(tok), dd, len(dec), len(tok)))
 print('hashes', open(O + '/hashes.txt').read().replace('\n', ' '))
 PY2
+# ST7R_PROD: statement gate modulo the T0 literals (scripts/ci/st7r_stmt_gate.py), rd_fallback report, optional reference check (STMTREF = tsv rows: id stmt_mod16 cells16)
+PARW=$(python3 -I scripts/ci/st7r_stmt_gate.py parw "$O/conv.log")
+read _a SM16 _b CE16 _c GND _d GNT <<< "$(python3 -I scripts/ci/st7r_stmt_gate.py hash "$O/decl.txt" "$PARW")"
+RDL=$(sed -n 's/.*rd_leaves \([0-9]*\) rd_fallback \([0-9]*\).*/\1/p' "$O/conv.log" | tail -1); RDF=$(sed -n 's/.*rd_leaves \([0-9]*\) rd_fallback \([0-9]*\).*/\2/p' "$O/conv.log" | tail -1)
+if [ "$READER" = rd ]; then
+  [ -n "$RDL" ] || { echo "RD: converter printed no rd_leaves line (not in dominance mode?)"; exit 1; }
+  if [ "$RDF" != 0 ] && [ "${RD_FALLBACK_FATAL:-0}" = 1 ]; then echo "RD FALLBACK: $RDF leaves took the flag-4 path"; exit 1; fi
+fi
+printf 'stmt_mod16 %s\ncells16 %s\nparw %s\nrd_leaves %s\nrd_fallback %s\n' "$SM16" "$CE16" "$PARW" "${RDL:--}" "${RDF:--}" >> "$O/hashes.txt"
+echo "GATE stmt_mod16 $SM16 cells16 $CE16 parw $PARW rd_leaves ${RDL:--} rd_fallback ${RDF:--}"
+if [ -n "${STMTREF:-}" ] && [ -f "$STMTREF" ] && awk -v id="$ID" '$1==id{f=1} END{exit !f}' "$STMTREF"; then
+  awk -v id="$ID" -v a="$SM16" -v b="$CE16" '$1==id{ if ($2==a && $3==b) ok=1; else bad=1 } END{ exit (ok && !bad) ? 0 : 1 }' "$STMTREF" || { echo "STATEMENT GATE FAILED for $ID: (stmt_mod16,cells16)=($SM16,$CE16) differs from $STMTREF"; exit 1; }
+  echo "STATEMENT GATE OK against $STMTREF"
+else echo "STATEMENT GATE: no reference row for $ID (recorded only)"; fi
 { echo "$DMOD"; for m in $MODS; do echo "RHE.$m"; done; echo "RHE.X_$T"; } > "$O/modules.list"
 echo "modules: $(wc -l < "$O/modules.list"), generated source $(du -sk $DFILE RHE/E_${T}_*.lean | awk '{s+=$1} END{print s}') KB"
 if [ -n "$DRY" ]; then echo DRY; exit 0; fi
@@ -160,10 +174,10 @@ add() { awk -v a="$*" 'BEGIN{n=split(a,x," "); s=0; for(i=1;i<=n;i++) s+=x[i]; p
 st() { awk -F'\t' -v s="$1" -v c="$2" '$1==s{print $c}' "$STG"; }
 PK="out/peak-st7r-$ID.txt"; pk() { awk -v k="$1" '$1==k{print $2}' "$PK"; }
 hv() { awk -v k="$1" '$1==k{print $2}' "$O/hashes.txt"; }
-printf 'cell\titem\tnodes\tchunks\ttokens\tentries\treuse\tmodules\tworkers\tsplitn\ttermpf\tnoprof\tconv_s\teval_user_sys_s\tdict_user_sys_s\tchunkmods_user_sys_s\tcheck_user_sys_s\telab_ms\tkernel_ms\tbuild_wall_s\tjob_wall_s\thead_wall_s\tconv_wall_s\teval_wall_s\tmaxrss_mb\tpeak_anon_mb\tpeak_used_mb\tmin_avail_mb\tpeak_swap_mb\tmax_lean\tstmt16\ttok16\tdict16\tdecls\n' > "$O/result.tsv"
+printf 'cell\titem\tnodes\tchunks\ttokens\tentries\treuse\tmodules\tworkers\tsplitn\ttermpf\tnoprof\tconv_s\teval_user_sys_s\tdict_user_sys_s\tchunkmods_user_sys_s\tcheck_user_sys_s\telab_ms\tkernel_ms\tbuild_wall_s\tjob_wall_s\thead_wall_s\tconv_wall_s\teval_wall_s\tmaxrss_mb\tpeak_anon_mb\tpeak_used_mb\tmin_avail_mb\tpeak_swap_mb\tmax_lean\tstmt16\ttok16\tdict16\tdecls\tstmt_mod16\tcells16\trd_leaves\trd_fallback\tparw\n' > "$O/result.tsv"
 printf '%s\t' "$CELL" "$ID" "$NODES" "$CH" "$TK" "$ENT" "$RE" "$NM" "$WORKERS" "$SPLITN" "$TERMPF" "$NOPROF_ARG" >> "$O/result.tsv"
 printf '%s\t' "$(add $(st conv0 3) $(st conv0 4) $(st conv 3) $(st conv 4))" "$(add $(st eval 3) $(st eval 4))" "$(add $DU $DS)" "$(add $EU $ES)" "$(add $XU $XS)" \
   "$EL" "$KE" "$(st build 2)" "$((J1 - J0))" "$HEAD_S" "$(add $(st conv0 2) $(st conv 2))" "$(st eval 2)" "$(( (DM > EM ? DM : EM) / 1024 ))" "$(pk peak_sum_rssanon_mb)" "$(pk peak_used_mb)" "$(pk min_memavailable_mb)" "$(pk peak_swap_mb)" "$(pk max_concurrent_lean)" "$(hv stmt16)" "$(hv tok16)" "$(hv dict16)" >> "$O/result.tsv"
-printf '%s\n' "$(hv decls)" >> "$O/result.tsv"
+printf '%s\t' "$(hv decls)" "$(hv stmt_mod16)" "$(hv cells16)" "$(hv rd_leaves)" "$(hv rd_fallback)" >> "$O/result.tsv"; printf '%s\n' "$(hv parw)" >> "$O/result.tsv"
 cat "$O/result.tsv"
 echo "ST7R ITEM $ID cell $CELL PASS"

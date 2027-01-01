@@ -4,6 +4,9 @@
 #   Ladder cells on a945 isolate the worker count (a945_w4), the module size (a945_w4s200) and the term proof (a945_w4s200t).  Two negative controls (adc8_baseneg, adc8_fastneg).
 # Same item theorem, same statements (decl.txt / stmt16 compared by the report), the kernel checks every chunk through decide +kernel; axioms printed and required standard.  Nothing generated is stored in git.
 # Triggered ONLY by hand, max-parallel 4.  The compiled reader base is taken from a previous run's artifact (input base_run) when given; the tools (wconv2, rhtools) are always rebuilt from this commit.
+# ST7R_PROD (2027-01-02): also the PRODUCTION workflow.  cells=prod:PLANFILE:WAVE[:NEGEVERY] runs the jobs of one wave of a plan written by scripts/ci/st7r_pack.py (each job = a list of items,
+#   scripts/ci/st7r_prod_job.sh: exact-engine regeneration of the piece, RD replay, statement gate modulo T0, rd_fallback report).  cells=prodsmoke = chain + driver smoke test (adc8 + negative control).
+#   The chain artifacts (st7rbase, st7rrv, st7rrd) are kept 90 days (public-repo maximum): build them ONCE with cells=prodsmoke and blank base_run/rv_run, then pass that run id as base_run and rv_run for all waves (rd is rebuilt in each run, 3 min).
 name: replay-st7r-recipe
 on:
   workflow_dispatch:
@@ -12,6 +15,10 @@ on:
         description: "all | comma list of cell names (see scripts/ci/st7r_plan2.py)"
         type: string
         default: "all"
+      maxpar:
+        description: "concurrent replay jobs (matrix max-parallel); the account cap is 18 running+committed (scripts/ci/ci_cap.py)"
+        type: string
+        default: "3"
       rv_run:
         description: "run id holding the st7rrv artifact (compiled RV chain); blank: build it in this run when an rv cell is selected"
         type: string
@@ -46,7 +53,8 @@ jobs:
       - name: build the tools (wconv2, rhtools)
         run: |
           (cd rust/wconv2 && cargo build --release 2>&1 | tail -2)
-          mkdir -p out/bin && cp rust/wconv2/target/release/wconv2 rust/wconv2/target/release/rhtools out/bin/
+          (cd rust/n6c9d && cargo build --release 2>&1 | tail -1)
+          mkdir -p out/bin && cp rust/wconv2/target/release/wconv2 rust/wconv2/target/release/rhtools rust/n6c9d/target/release/n6c9d out/bin/
       - uses: actions/upload-artifact@v4
         with:
           name: st7rtools2
@@ -70,11 +78,11 @@ jobs:
         with:
           name: st7rbase
           path: out/st7r-base.tar.gz
-          retention-days: 7
+          retention-days: 90
 
   rvchain:   # ST7R_R5V: compile the packed-reader chain WLeafRV0..RV12 on top of the compiled base (only when an `rd: rv` cell is selected)
     needs: [plan, base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rv"') && inputs.rv_run == '' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (contains(needs.plan.outputs.jobs, '"rd":"rv"') || contains(needs.plan.outputs.jobs, '"rd":"rd"')) && inputs.rv_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -112,7 +120,7 @@ jobs:
             out/ledger-st7r-rv.tsv
           overwrite: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   rdchain:   # DIRECT_LEAF: compile WLeafRD0..RD2 (dominance leaf reader) on top of base + rv chain (only when an `rd: rd` cell is selected)
     needs: [plan, base, rvchain]
@@ -167,16 +175,17 @@ jobs:
             out/ledger-st7r-rd.tsv
           overwrite: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   replay:
     needs: [plan, tools, base, rvchain, rdchain]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (needs.rdchain.result == 'success' || needs.rdchain.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 175
+    name: replay ${{ matrix.job.name }}
+    timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
@@ -220,7 +229,7 @@ jobs:
       - name: unpack tools and the compiled base
         shell: bash
         run: |
-          mkdir -p rust/wconv2/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; chmod +x rust/wconv2/target/release/*
+          mkdir -p rust/wconv2/target/release rust/n6c9d/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; cp out/bin/n6c9d rust/n6c9d/target/release/; chmod +x rust/wconv2/target/release/* rust/n6c9d/target/release/*
           mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
           ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/RH | head -3
           if [ "${{ matrix.job.rd }}" = rd ]; then tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean; fi
@@ -239,7 +248,15 @@ jobs:
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"
+          if [ -n "${{ matrix.job.ids }}" ]; then   # production job: a list of items
+            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_prod_job.sh "${{ matrix.job.name }}" "${{ matrix.job.ids }}" "${{ matrix.job.w }}" "${{ matrix.job.negfirst }}" 2>&1 | tee out-job.log
+            exit "${PIPESTATUS[0]}"
+          fi
           /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_job2.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
+      - name: production job must have produced its result table
+        if: ${{ always() && matrix.job.ids != '' }}
+        shell: bash
+        run: test -s "out/prod/${{ matrix.job.name }}/results.tsv" && wc -l "out/prod/${{ matrix.job.name }}/results.tsv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -258,9 +275,12 @@ jobs:
             out/st7r/${{ matrix.job.id }}/TermPf.out
             out/peak-st7r-*.txt
             out/ledger-st7r-*.tsv
+            out/prod/${{ matrix.job.name }}/results.tsv
+            out/prod/${{ matrix.job.name }}/neg.log
+            out/prod/${{ matrix.job.name }}/keep
           overwrite: true
-          if-no-files-found: error
-          retention-days: 30
+          if-no-files-found: warn
+          retention-days: 90
 
   summary:
     needs: [plan, replay]
