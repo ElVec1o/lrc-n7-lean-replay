@@ -1,0 +1,223 @@
+--- k2base/src/main.rs	2026-12-31 11:47:24
++++ k2new/src/main.rs	2027-01-01 22:58:49
+@@ -807,6 +807,46 @@
+ static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+ static DICTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ static SALTSEEN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
++static SALTDUPDONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++static MBX: Mutex<Option<String>> = Mutex::new(None);
++static PLANMODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);   // 0 off, 1 collect occurrences, 2 use the plan
++static PLANPOS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++static SALTPLANCLASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static SALTPLAN: Mutex<Vec<Option<(usize, i128)>>> = Mutex::new(Vec::new());
++struct SaltRec { c: u8, d: i128, len: usize, kcap: i128, mb: u32, ok: bool }
++static SALTREC: Mutex<Vec<SaltRec>> = Mutex::new(Vec::new());
++/// low 64 bits of the F token of variant (pad, k) of a certificate with (c, d, len): exact for 54 <= MB <= 100 (layout c | d | len | lane-0 nonce ...)
++fn salt_lo(c: u8, d: i128, len: usize, mb: u32, pad: usize, k: i128) -> u64 { (((c as u128) | (((d * k) as u128) << 2) | (((len + pad) as u128) << (2 + mb as usize))) & 0xffff_ffff_ffff_ffffu128) as u64 }
++/// Global assignment of distinct low words: certificates are processed in ascending order of their scaling room kcap (ties: packing order) and each takes the first free
++/// variant in the order (k ascending, pad ascending).  For certificates of one (c, d) the allowed variants are a prefix of that order, so this is the earliest-deadline
++/// first rule: it finds a complete assignment whenever one exists (Hall), which first-come first-served in packing order does not.
++fn plan_assign(recs: &[SaltRec]) -> Vec<Option<(usize, i128)>> {
++    let mut order: Vec<usize> = (0..recs.len()).filter(|&i| recs[i].ok).collect();
++    order.sort_by_key(|&i| (recs[i].kcap, i));
++    let mut plan: Vec<Option<(usize, i128)>> = vec![None; recs.len()];
++    let mut occ: HashSet<u64> = HashSet::new(); let mut cur: HashMap<(u8, i128, usize, u32), i128> = HashMap::new();
++    for &i in &order {
++        let r = &recs[i];
++        let classes: usize = if 2 + r.mb >= 64 { 1 } else { 1usize << (64 - 2 - r.mb) };
++        let padmax = (classes - 1).min(255usize.saturating_sub(r.len)).min(24);
++        let key = (r.c, r.d, r.len, r.mb);
++        let mut k = *cur.get(&key).unwrap_or(&1);
++        let mut advancing = true;
++        while k <= r.kcap {
++            let mut free_pad: Option<usize> = None; let mut all_occ = true;
++            for pad in 0..=padmax { let lo = salt_lo(r.c, r.d, r.len, r.mb, pad, k); if !occ.contains(&lo) { if free_pad.is_none() { free_pad = Some(pad); } all_occ = false; } }
++            if all_occ { if advancing { cur.insert(key, k + 1); } k += 1; continue; }
++            advancing = false;
++            if let Some(pad) = free_pad { occ.insert(salt_lo(r.c, r.d, r.len, r.mb, pad, k)); plan[i] = Some((pad, k)); break; }
++        }
++    }
++    plan
++}
++static SALTPLANON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++static SALTOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++static SALTVAR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static SALTNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static SALTCUR: Mutex<Option<HashMap<(u8, i128, usize, usize), i128>>> = Mutex::new(None);
+ static SALTMISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ static STUBMODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ static NOWRITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+@@ -874,10 +914,34 @@
+     let pm = *PARMAX.lock().unwrap();
+     let w_min = ((pm[3] + pm[2] + 16) + 7) / 8 * 8;   // D2: lane width must satisfy W >= roundup8(MB+BE+16) (parOK) even when MB and BE maxima come from different chunks
+     let mut pf = pm; if pf[0] < w_min { pf[0] = w_min; }
++    // D3 (optional): mbx=E widens MB by E bits; mbx=auto widens MB to fill the free headroom of the lane width W (no change of W).  The extra MB bits are
++    // the room the salt scaling needs for certificates whose multipliers fill all MB bits; the Lean reader reads MB from the par line, so nothing else changes.
++    match MBX.lock().unwrap().as_deref() {
++        Some("auto") => { let fill = pf[0].saturating_sub(pf[2] + 16); if fill > pf[3] { pf[3] = fill; } }
++        Some(e) => { pf[3] += e.parse::<u64>().unwrap(); let wm = ((pf[3] + pf[2] + 16) + 7) / 8 * 8; if pf[0] < wm { pf[0] = wm; } }
++        None => {}
++    }
+     eprintln!("FUSED PARMAX {:?} -> PARFIX {:?} (D2 width fix {})", pm, pf, if pf[0] != pm[0] { "APPLIED" } else { "not needed" });
+     { let mut g = PARFIX.lock().unwrap(); if g.is_none() { *g = Some(pf); } }
+     let n = sp.metas.len() as u64; let mut tt = 0u64; let mut mt = 0usize;
+     use std::os::unix::fs::FileExt;
++    if SALTPLANON.load(std::sync::atomic::Ordering::Relaxed) {
++        // pass 1: collect the certificate occurrences in packing order, then assign distinct low words globally
++        PLANMODE.store(1, std::sync::atomic::Ordering::Relaxed);
++        for m in &sp.metas {
++            let mut buf = vec![0u8; m.len as usize]; data.read_exact_at(&mut buf, m.off).unwrap();
++            let d = de(&buf);
++            *PCERTS.lock().unwrap() = d.pc; *PLEMS.lock().unwrap() = d.pl; *PSLOTS.lock().unwrap() = d.ps; *PTL.lock().unwrap() = d.ptl;
++            MAXC.store(d.maxc, std::sync::atomic::Ordering::Relaxed); MAXM.store(d.maxm, std::sync::atomic::Ordering::Relaxed);
++            write_chunk(&d.out, &d.name, d.id, &d.rows, d.nv, &d.toks, d.nodes);
++        }
++        let t0 = std::time::Instant::now();
++        let plan = plan_assign(&SALTREC.lock().unwrap());
++        let (np, nn) = (plan.iter().filter(|x| x.is_some()).count(), plan.len());
++        eprintln!("SALTPLAN occurrences {} planned {} unplanned {} (plan time {:.2} s)", nn, np, nn - np, t0.elapsed().as_secs_f64());
++        *SALTPLAN.lock().unwrap() = plan; PLANPOS.store(0, std::sync::atomic::Ordering::Relaxed);
++        PLANMODE.store(2, std::sync::atomic::Ordering::Relaxed);
++    }
+     for m in &sp.metas {
+         let mut buf = vec![0u8; m.len as usize]; data.read_exact_at(&mut buf, m.off).unwrap();
+         let d = de(&buf);
+@@ -1191,7 +1255,7 @@
+         if (w as u64) > pf[0] || (l as u64) != pf[1] || (be as u64) > pf[2] || (mb as u64) > pf[3] || (ib as u64) > pf[4] { eprintln!("LANE OVERFLOW chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf); println!("ERROR lane overflow {}", name); std::process::exit(3); }
+         w = pf[0] as u32; (pf[2] as u32, pf[3] as u32, pf[4] as u32)
+     } else { (be, mb, ib) };
+-    { let mut g = PARSEEN.lock().unwrap(); *g.get_or_insert_with(Default::default).entry([w as u64, l as u64, be as u64, mb as u64, ib as u64]).or_insert(0) += 1; }
++    if PLANMODE.load(std::sync::atomic::Ordering::Relaxed) != 1 { let mut g = PARSEEN.lock().unwrap(); *g.get_or_insert_with(Default::default).entry([w as u64, l as u64, be as u64, mb as u64, ib as u64]).or_insert(0) += 1; }
+     // K2 guard (silent-under-reporting fix): every multiplier and denominator must fit the MB bits of the fixed Par (MAXM is clamped at 2^64 and the packing wraps silently)
+     for c in pc.iter() { let mx = c.mu.iter().map(|p| p.1.unsigned_abs()).max().unwrap_or(0).max(c.d.unsigned_abs()); if bitsof(mx) > mb { eprintln!("CERT OVERFLOW chunk {}: |value| has {} bits > MB {}", name, bitsof(mx), mb); println!("ERROR cert overflow {}", name); std::process::exit(4); } }
+     let pb = ib + mb;
+@@ -1212,9 +1276,28 @@
+         assert!(c.mu.len() < 256);
+         let mut f = pairs; f = (f << (w as usize * l)) + nn; f = (f << 8usize) + BigUint::from(c.mu.len()); f = (f << mb as usize) + BigUint::from(c.d as u128); f = (f << 2usize) + BigUint::from(c.c as u32);
+         f
++    };
++    // scaling room: d and every multiplier must stay below 2^MB (the reader's fields), and every slack lane nvec[l], l >= 1, below 2^(W-6) (hiN of the reader)
++    let kcap_of = |c: &PCert, mx: i128| -> i128 {
++        let hr = if mx == 0 { 1i128 << 40 } else { ((1i128 << mb) - 1) / mx };
++        let nmax: i128 = c.nvec.iter().skip(1).map(|x| x.abs()).max().unwrap_or(0);
++        let hn = if nmax == 0 { 1i128 << 40 } else { ((1i128 << (w - 6).min(120)) - 1) / nmax };
++        hr.min(hn).max(1).min(1 << 20)
+     };
+     let mut tk: Vec<String> = Vec::new();
++    let pmode = PLANMODE.load(std::sync::atomic::Ordering::Relaxed);
+     for &t in toks {
++        if pmode == 1 {
++            // salt plan, pass 1: record every flag-0 certificate occurrence (in packing order); no other side effect (no nonce drawn, nothing inserted)
++            if t >= (1i128 << 100) && t < (1i128 << 101) {
++                let c = &pc[(t - (1i128 << 100)) as usize];
++                let mx: i128 = c.mu.iter().map(|p| p.1.abs()).max().unwrap_or(0).max(c.d.abs());
++                let kcap: i128 = kcap_of(c, mx);
++                let ok = RENONCE.load(std::sync::atomic::Ordering::Relaxed) && mb >= 54 && mb <= 100 && c.d > 0 && mx > 0 && fnat(c).bits() >= 72;
++                SALTREC.lock().unwrap().push(SaltRec { c: c.c, d: c.d, len: c.mu.len(), kcap, mb, ok });
++            }
++            continue;
++        }
+         if t >= (1i128 << 103) {
+             let snap = &ptl[(t - (1i128 << 103)) as usize];
+             let mut tt = BigUint::from(0u32);
+@@ -1244,7 +1327,59 @@
+             // certificates share a low word. Scale the certificate by the smallest k >= 1 giving an unused low word (the Lean fkQ check is linear: d, mu and the slack all scale).
+             let mx: i128 = c.mu.iter().map(|p| p.1.abs()).max().unwrap_or(0).max(c.d.abs());
+             let mut chosen: Option<BigUint> = None;
+-            let kcap: i128 = { let hr = if mx == 0 { 1i128 << 40 } else { ((1i128 << mb) - 1) / mx }; hr.max(1).min(1 << 20) };
++            let kcap: i128 = kcap_of(c, mx);
++            let t_srch = std::time::Instant::now();
++            if pmode == 2 {
++                // salt plan, pass 2: use the variant assigned by plan_assign (ascending-kcap first fit); it is still checked against SALTSEEN and
++                // inserted, so a clash with a lemma or slot token (drawn here, in write order) falls through to the scan below
++                let idx = PLANPOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                let pl = SALTPLAN.lock().unwrap()[idx];
++                if let Some((pad, k)) = pl {
++                    let mut mu2: Vec<(usize, i128)> = c.mu.iter().map(|&(j, m)| (j, m * k)).collect(); for _ in 0..pad { mu2.push((0, 0)); }
++                    let cs = PCert { c: c.c, d: c.d * k, mu: mu2, nvec: c.nvec.iter().map(|&x| x * k).collect() };
++                    let f = fnat(&cs); let lo = f.iter_u64_digits().next().unwrap_or(0);
++                    let mut g = SALTSEEN.lock().unwrap(); let seen = g.get_or_insert_with(HashSet::new);
++                    if !seen.contains(&lo) { seen.insert(lo); drop(g); SALTNS.fetch_add(t_srch.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed); tk.push(format!("0x{:x}", f)); continue; }
++                    SALTPLANCLASH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
++            }
++            if std::env::var("SALTDIAG").map(|v| v == "all").unwrap_or(false) { eprintln!("SALTTOK c {} d {} len {} kcap {} mb {}", c.c, c.d, c.mu.len(), kcap, mb); }
++            // D3 fix (2027-01-01): fast path.  For MB >= 54 (and MB <= 100) the low 64 bits of the F token are exactly
++            // c | (d << 2) | (len << (2 + MB)) (mod 2^64): the layout is c (2 bits), d (MB bits), pair count (8 bits), then the lane-0 nonce etc. above bit 64.
++            // So the low word of a variant (pad, k) is computed in u128 without building the big number, and a per-(c, d, len, pad) cursor records the
++            // smallest k whose variants below it are all known occupied (SALTSEEN only grows, so that stays true).  The visit order (pad outer, k inner)
++            // and the chosen variant are identical to the plain scan below; only the occupied prefix is skipped.
++            let fast_ok = !SALTOLD.load(std::sync::atomic::Ordering::Relaxed) && RENONCE.load(std::sync::atomic::Ordering::Relaxed) && mb >= 54 && mb <= 100 && c.d > 0 && mx > 0
++                && fnat(c).bits() >= 72;
++            if fast_ok {
++                let lo_of = |k: i128, pad: usize| -> u64 { (((c.c as u128) | (((c.d * k) as u128) << 2) | (((c.mu.len() + pad) as u128) << (2 + mb as usize))) & 0xffff_ffff_ffff_ffffu128) as u64 };
++                let mut g = SALTSEEN.lock().unwrap(); let seen = g.get_or_insert_with(HashSet::new);
++                let mut cur = SALTCUR.lock().unwrap(); let cur = cur.get_or_insert_with(HashMap::new);
++                let mut found: Option<(usize, i128)> = None;
++                'fs: for pad in 0..=(255usize.saturating_sub(c.mu.len())).min(24) {
++                    let key = (c.c, c.d, c.mu.len(), pad);
++                    let start = *cur.get(&key).unwrap_or(&1);
++                    let mut k = start;
++                    while k <= kcap {
++                        SALTVAR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                        let lo = lo_of(k, pad);
++                        if !seen.contains(&lo) { found = Some((pad, k)); seen.insert(lo); cur.insert(key, k + 1); break 'fs; }
++                        cur.insert(key, k + 1);
++                        k += 1;
++                    }
++                }
++                if let Some((pad, k)) = found {
++                    let mut mu2: Vec<(usize, i128)> = c.mu.iter().map(|&(j, m)| (j, m * k)).collect(); for _ in 0..pad { mu2.push((0, 0)); }
++                    let cs = PCert { c: c.c, d: c.d * k, mu: mu2, nvec: c.nvec.iter().map(|&x| x * k).collect() };
++                    let f = fnat(&cs);
++                    assert!(f.iter_u64_digits().next().unwrap_or(0) == lo_of(k, pad), "salt fast path: low word mismatch");
++                    chosen = Some(f);
++                }
++                SALTNS.fetch_add(t_srch.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++                if chosen.is_none() { SALTMISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if std::env::var("SALTDIAG").is_ok() { eprintln!("SALTMISS c {} d {} len {} mx {} kcap {} mb {}", c.c, c.d, c.mu.len(), mx, kcap, mb); } chosen = Some(fnat(c)); }
++                tk.push(format!("0x{:x}", chosen.unwrap()));
++                continue;
++            }
+             'srch: for pad in 0..=(255usize.saturating_sub(c.mu.len())).min(24) {
+                 for k in 1..=kcap {
+                     let mut mu2: Vec<(usize, i128)> = c.mu.iter().map(|&(j, m)| (j, m * k)).collect(); for _ in 0..pad { mu2.push((0, 0)); }
+@@ -1255,10 +1390,18 @@
+                     if !seen.contains(&lo) { seen.insert(lo); chosen = Some(f); break 'srch; }
+                 }
+             }
+-            if chosen.is_none() { SALTMISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); chosen = Some(fnat(c)); }
++            SALTNS.fetch_add(t_srch.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++            if chosen.is_none() { SALTMISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if std::env::var("SALTDIAG").is_ok() { eprintln!("SALTMISS c {} d {} len {} mx {} kcap {} mb {}", c.c, c.d, c.mu.len(), mx, kcap, mb); } chosen = Some(fnat(c)); }
+             tk.push(format!("0x{:x}", chosen.unwrap()));
+         } else { tk.push(t.to_string()); }
+     }
++    // TEST HOOK (negative control only): SALTDUP=1 in the environment overwrites the second big token of the first chunk that has two by a
++    // copy of its first big token, so the audit must report shared >= 1 and the job gate (grep 'shared 0') must stop.
++    if pmode != 1 && std::env::var("SALTDUP").is_ok() && !SALTDUPDONE.load(std::sync::atomic::Ordering::Relaxed) {
++        let idx: Vec<usize> = tk.iter().enumerate().filter(|(_, t)| t.len() > 18).map(|(i, _)| i).collect();
++        if idx.len() >= 2 { let a = tk[idx[0]].clone(); tk[idx[1]] = a; SALTDUPDONE.store(true, std::sync::atomic::Ordering::Relaxed); eprintln!("SALTDUP: duplicated a big token in chunk {}", name); }
++    }
++    if pmode == 1 { return (w, 0); }
+     if AUDIT.load(std::sync::atomic::Ordering::Relaxed) {
+         let mut g = LOWSEEN.lock().unwrap(); let e = g.get_or_insert_with(|| (HashSet::new(), 0, 0));
+         for t in &tk { if t.len() > 18 { let hex = &t[2..]; let lowhex = if hex.len() > 16 { &hex[hex.len() - 16..] } else { hex }; let v = u64::from_str_radix(lowhex, 16).unwrap(); e.1 += 1; e.0.insert(v); } }
+@@ -1289,6 +1432,9 @@
+     let hdr = parse_hdr(&format!("{}/hdr.txt", dir)).unwrap();
+     let sel = get("pieces").unwrap_or("seed".to_string());
+     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
++    if get("fused").is_some() && get("saltplan").map(|v| v != "0").unwrap_or(true) && get("saltold").is_none() { SALTPLANON.store(true, std::sync::atomic::Ordering::Relaxed); }
++    if let Some(v) = get("mbx") { *MBX.lock().unwrap() = Some(v); }
++    if get("saltold").is_some() { SALTOLD.store(true, std::sync::atomic::Ordering::Relaxed); }
+     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
+     if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
+     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
+@@ -1370,7 +1516,8 @@
+     if FUSED.load(std::sync::atomic::Ordering::Relaxed) { let t_f = std::time::Instant::now(); let (n, tt, mt) = flush_deferred(); tot_toks += tt; max_toks = max_toks.max(mt); eprintln!("FUSED packed {} chunks in {:.1} s", n, t_f.elapsed().as_secs_f64()); }
+     let secs = t_start.elapsed().as_secs_f64(); let c = &gx.c;
+     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
+-    println!("K2 leaves {} facets {} stubs {} salt-misses {} bigcert-fixed {} bigcert-left {}", c.k2_leaves, c.k2_facets, nstubs, SALTMISS.load(std::sync::atomic::Ordering::Relaxed), BIGFIX.load(std::sync::atomic::Ordering::Relaxed), BIGLEFT.load(std::sync::atomic::Ordering::Relaxed));
++    eprintln!("SALT search: {:.2} s, {} variants examined (fast path only)", SALTNS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9, SALTVAR.load(std::sync::atomic::Ordering::Relaxed));
++    println!("K2 leaves {} facets {} stubs {} plan-clashes {} salt-misses {} bigcert-fixed {} bigcert-left {}", c.k2_leaves, c.k2_facets, nstubs, SALTPLANCLASH.load(std::sync::atomic::Ordering::Relaxed), SALTMISS.load(std::sync::atomic::Ordering::Relaxed), BIGFIX.load(std::sync::atomic::Ordering::Relaxed), BIGLEFT.load(std::sync::atomic::Ordering::Relaxed));
+     println!("close1 {} close2 {}", c.close1, c.close2); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
+         c.nodes, c.leaves, c.empty_leaves, c.cuts, c.dead, c.holes, c.lem, c.lem as f64 / c.leaves.max(1) as f64, c.lem_cheap, c.facets, c.slot_uses, c.dom_leaves, c.asz, c.bsz, c.dom_fail, c.leaves_by_k, c.kalive_sum as f64 / (c.leaves - c.empty_leaves).max(1) as f64);
+     println!("round-trip: certificates decoded and re-verified {} ; outside the lane bounds {} ; pass-1 lp pivots {}", gx.rt.0, gx.rt.1, gx.piv);
