@@ -21,8 +21,10 @@ FU = [c('a945_rv_ctl', 'a945', 3, 40, 0, 0, 0, 'rv'), c('a945_rv_fused', 'a945',
       c('a945_rv_fasync', 'a945', 1, 100000, 0, 0, 0, 'rv', 1, 1, 100, '-j4 -s65536'), c('a945_rv_fmn200', 'a945', 3, 40, 0, 0, 0, 'rv', 1, 0, 200),
       c('adc8_rvneg_fused', 'adc8', 3, 40, 0, 0, 1, 'rv', 1), c('adc8_rvneg_fasync', 'adc8', 1, 100000, 0, 0, 1, 'rv', 1, 1, 100, '-j4 -s65536'),
       c('adc8_rv_fasync', 'adc8', 1, 100000, 0, 0, 0, 'rv', 1, 1, 100, '-j4 -s65536'), c('adc8_rv_fused', 'adc8', 3, 40, 0, 0, 0, 'rv', 1)]
+# DIRECT_LEAF (2027-01-02): the dominance leaf reader (WLeafRD2 chunk_closedRD; converter rd=1), same settings as the control a945_rv_fmn200
+RD = [c('a945_rd_fmn200', 'a945', 3, 40, 0, 0, 0, 'rd', 1, 0, 200), c('adc8_rdneg_fused', 'adc8', 3, 40, 0, 0, 1, 'rd', 1)]
 sel = sys.argv[1] if len(sys.argv) > 1 else 'all'
-js = J if sel == 'all' else [j for j in J + RV + FU if j['name'] in sel.split(',')]
+js = J if sel == 'all' else [j for j in J + RV + FU + RD if j['name'] in sel.split(',')]
 assert js, 'no job selected'
 print('jobs=' + json.dumps(js, separators=(',', ':')))
 print('n=%d' % len(js))

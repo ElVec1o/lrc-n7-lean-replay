@@ -145,10 +145,10 @@ fn mkmod(args: &[String]) {
     let mut mods: Vec<String> = vec![];
     // READER MODE `RV:<parmod>` (dm argument): the packed verified reader (WLeafRV12 `chunk_closedRV`, no dictionary); the Par definitions live in the
     // separate module RHE.<parmod> (written here); a chunk with kind-2 witnesses (field k2 > 0) falls back to the R4 reader (`chunk_closedRH4`), sound.
-    let rv = dm.starts_with("RV:"); let parmod = if rv { dm[3..].to_string() } else { String::new() };
+    let rd = dm.starts_with("RD:"); let rv = dm.starts_with("RV:") || rd; let rdmod = if rd { "WLeafRD2" } else { "WLeafRV12" }; let parmod = if rv { dm[3..].to_string() } else { String::new() };
     let mut nk2 = 0usize; let mut nrv = 0usize;
     if rv {
-        let ps = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport LRSpectrumFull.Delta5.N7.WLeafRV12\n/-! RV reader: Par of the item ({nr} chunks), header check hdrOKV. -/\nset_option Elab.async false\nset_option linter.all false\nnamespace RHE.{pm}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1\ndef PAR : Par := mkPar {a} {b} {c} {d} {e}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {a} {b} {c} {d} {e} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\ntheorem HDRV : hdrOKV hdrSt7R PAR = true := by decide +kernel\nend RHE.{pm}\n", nr = cs.len(), pm = parmod, a = par0[0], b = par0[1], c = par0[2], d = par0[3], e = par0[4]);
+        let ps = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport LRSpectrumFull.Delta5.N7.{rdm}\n/-! RV/RD reader: Par of the item ({nr} chunks), header check hdrOKV. -/\nset_option Elab.async false\nset_option linter.all false\nnamespace RHE.{pm}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1\ndef PAR : Par := mkPar {a} {b} {c} {d} {e}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {a} {b} {c} {d} {e} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\ntheorem HDRV : hdrOKV hdrSt7R PAR = true := by decide +kernel\nend RHE.{pm}\n", nr = cs.len(), pm = parmod, rdm = rdmod, a = par0[0], b = par0[1], c = par0[2], d = par0[3], e = par0[4]);
         std::fs::write(format!("{}/{}.lean", outdir.display(), parmod), ps).unwrap();
     }
     for k in 0..nmods {
@@ -162,7 +162,7 @@ fn mkmod(args: &[String]) {
             let mut hch = std::env::var("HCHNIL").unwrap_or_else(|_| String::from("(fun T hT => by simp at hT)"));
             for h in c.holes.iter().rev() { hch = format!("(List.forall_mem_cons.2 ⟨{}good_{} hC, {}⟩)", q(*h), h, hch); }
             if rv {
-                let thm = if c.k2 > 0 { nk2 += 1; "chunk_closedRH4" } else { nrv += 1; "chunk_closedRV" };
+                let thm = if c.k2 > 0 { nk2 += 1; "chunk_closedRH4" } else { nrv += 1; if rd { "chunk_closedRD" } else { "chunk_closedRV" } };
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  {thm} hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
             } else if dm == "-" {
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRH4 hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
@@ -182,7 +182,7 @@ namespace RHE.{mn}
 open Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {opn}
 {pre}{body}{tail}end RHE.{mn}
 {pa}"#, tk = if tokdef { "import LRSpectrumFull.Delta5.N7.M1.RH.TokDef\n" } else { "" }, asy = if std::env::var("ASYNC").is_ok() { "" } else { "set_option Elab.async false\n" }, dm = dm, mn = mname(k), nch = nch, tot = tot, nd = nd, nch_all = cs.len(), nodes = nodes, prof = if std::env::var("NOPROF").is_ok() { "" } else { "set_option profiler true\nset_option profiler.threshold 1\n" }, lint = if lint0 { "set_option linter.all false" } else { "" }, body = body, tail = tail, pa = pa, imps = imps,
-          imp = if rv { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRV12\n", parmod) } else if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if rv { format!("RHE.{}", parmod) } else if dm == "-" { String::new() } else { format!("RHDict.{}", dm) },
+          imp = if rv { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.{}\n", parmod, rdmod) } else if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if rv { format!("RHE.{}", parmod) } else if dm == "-" { String::new() } else { format!("RHDict.{}", dm) },
           pre = if rv { String::new() } else if dm == "-" { format!("def PAR : Par := mkPar {} {} {} {} {}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {} {} {} {} {} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\n\n", par0[0], par0[1], par0[2], par0[3], par0[4], par0[0], par0[1], par0[2], par0[3], par0[4]) } else { String::new() });
         let path = if split == usize::MAX { out.to_string() } else { format!("{}/{}.lean", outdir.display(), mname(k)) };
         std::fs::write(&path, s).unwrap(); mods.push(mname(k));

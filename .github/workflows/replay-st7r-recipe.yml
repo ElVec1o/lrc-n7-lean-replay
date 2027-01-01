@@ -114,9 +114,64 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  rdchain:   # DIRECT_LEAF: compile WLeafRD0..RD2 (dominance leaf reader) on top of base + rv chain (only when an `rd: rd` cell is selected)
+    needs: [plan, base, rvchain]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rd"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run == '' }}
+        with:
+          name: st7rbase
+          path: out/base
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run != '' }}
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rv_run == '' }}
+        with:
+          name: st7rrv
+          path: out/rv
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rv_run != '' }}
+        with:
+          name: st7rrv
+          path: out/rv
+          run-id: ${{ inputs.rv_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: unpack base and rv chain, build RD0..RD2
+        shell: bash
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean && tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean
+          python3 scripts/ci/plan.py list-minus st7r-rd st7r-rv > out-rd.txt; mkdir -p out; mv out-rd.txt out/list-st7r-rd.txt; cat out/list-st7r-rd.txt
+          scripts/ci/build.sh out/list-st7r-rd.txt st7r-rd 2>&1 | tee out/rd-build.log
+          grep -h -A3 "depends on axioms" out/logs/LRSpectrumFull.Delta5.N7.WLeafRD*.log | tee out/rd-axioms.txt
+          tar czf out/st7r-rd.tar.gz -C .lake/build/lib/lean $(cd .lake/build/lib/lean && find LRSpectrumFull/Delta5/N7 -maxdepth 1 -name 'WLeafRD*' | sort)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7rrd
+          path: |
+            out/st7r-rd.tar.gz
+            out/rd-build.log
+            out/rd-axioms.txt
+            out/ledger-st7r-rd.tsv
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
   replay:
-    needs: [plan, tools, base, rvchain]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') }}
+    needs: [plan, tools, base, rvchain, rdchain]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (needs.rdchain.result == 'success' || needs.rdchain.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 175
     strategy:
@@ -145,25 +200,31 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - uses: actions/download-artifact@v4
-        if: ${{ matrix.job.rd == 'rv' && inputs.rv_run == '' }}
+        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd') && inputs.rv_run == '' }}
         with:
           name: st7rrv
           path: out/rv
       - uses: actions/download-artifact@v4
-        if: ${{ matrix.job.rd == 'rv' && inputs.rv_run != '' }}
+        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd') && inputs.rv_run != '' }}
         with:
           name: st7rrv
           path: out/rv
           run-id: ${{ inputs.rv_run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.job.rd == 'rd' }}
+        with:
+          name: st7rrd
+          path: out/rdart
       - name: unpack tools and the compiled base
         shell: bash
         run: |
           mkdir -p rust/wconv2/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; chmod +x rust/wconv2/target/release/*
           mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
           ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/RH | head -3
-          if [ "${{ matrix.job.rd }}" = rv ]; then tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -c WLeafRV; fi
+          if [ "${{ matrix.job.rd }}" = rd ]; then tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean; fi
+          if [ "${{ matrix.job.rd }}" = rv ] || [ "${{ matrix.job.rd }}" = rd ]; then tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -c WLeafRV; fi
       - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, workers ${{ matrix.job.w }}, split ${{ matrix.job.sp }}, reader ${{ matrix.job.rd }}, termpf ${{ matrix.job.tp }}, noprof ${{ matrix.job.np }}, neg ${{ matrix.job.neg }})
         env:
           CELL: ${{ matrix.job.name }}

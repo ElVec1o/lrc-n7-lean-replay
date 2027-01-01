@@ -900,11 +900,13 @@ fn push_cert_v(t: &mut Vec<i128>, c: &Cert, rows: &[F], g: &F, nv: usize, rt: &m
     Ok(())
 }
 
-struct Plan { empty: bool, facets: Vec<(usize, [Option<F>; 3])> }
+struct DomPlan { astar: Vec<usize>, bstar: Vec<usize>, ia: Vec<usize>, ib: Vec<usize>, p1: Vec<Option<F>>, p2: Vec<Option<F>>, cores: Vec<Vec<F>> }
+struct Plan { empty: bool, facets: Vec<(usize, [Option<F>; 3])>, dom: Option<DomPlan> }
+static DOMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Default)]
 struct Cnt { nodes: u64, leaves: u64, empty_leaves: u64, lem: u64, lem_cheap: u64, facets: u64, slot_uses: u64, holes: u64, cuts: u64, dead: u64,
-    dom_leaves: u64, asz: [u64; 8], bsz: [u64; 8], dom_fail: u64, close1: u64, close2: u64, k_hist: [u64; 8], lem_by_k: [u64; 8], leaves_by_k: [u64; 8], kmax: usize, kalive_sum: u64, lemma_forms_leaf: u64 }
+    dom_leaves: u64, asz: [u64; 8], bsz: [u64; 8], dom_fail: u64, close1: u64, close2: u64, k_hist: [u64; 8], lem_by_k: [u64; 8], leaves_by_k: [u64; 8], kmax: usize, kalive_sum: u64, lemma_forms_leaf: u64, rd_leaves: u64, rd_fallback: u64 }
 
 struct Gx<'a> {
     st: &'a St, bufs: Vec<Vec<u8>>, jobs: VecDeque<Job>, next_id: u64, maxnodes: usize,
@@ -952,7 +954,7 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
     let mut fi = vec![vec![None; n1]; n1]; { let mut c = nval; for a in 0..n1 { for b in 0..n1 { if a == b && jz { continue; } fi[a][b] = Some(c); c += 1; } } if c != fs.len() { return Err("facet count mismatch".into()); } }
     // empty cell?
     for i in 0..fs.len() { if cuts.contains(&i) || lin_zero(&fs[i]) { continue; }
-        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, facets: vec![] }); } _ => {} }
+        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, facets: vec![], dom: None }); } _ => {} }
         break; }
     let mut dl = vec![vec![false; n1]; n1]; let mut du = vec![vec![false; n1]; n1];
     for a in 0..n1 { for b in 0..n1 { if a == b { continue; }
@@ -969,7 +971,36 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
     let (astar, ra) = pick(&dl); let (bstar, rb) = pick(&du);
     gx.c.dom_leaves += 1; gx.c.asz[astar.len().min(7)] += 1; gx.c.bsz[bstar.len().min(7)] += 1;
     // plan: facet i = p1(a) + p2(b) + core(x, y)
-    let mut plan = Plan { empty: false, facets: vec![] };
+    if DOMON.load(std::sync::atomic::Ordering::Relaxed) {
+        // direct dominance leaf (flag 6): needs EVERY core (A*[i], B*[j]) provable on the leaf cell
+        let mut cores = vec![vec![zero(); bstar.len()]; astar.len()]; let mut ok = true;
+        'oc: for (ii, &x) in astar.iter().enumerate() { for (jj, &y) in bstar.iter().enumerate() {
+            let g = sub(&ups[y], &lows[x]);
+            if try_prove(rows, &g, nv, &mut gx.lc, true, &mut piv).is_none() { ok = false; break 'oc; }
+            cores[ii][jj] = g; } }
+        if ok {
+            let ia: Vec<usize> = (0..n1).map(|a| astar.iter().position(|&x| x == ra[a]).unwrap()).collect();
+            let ib: Vec<usize> = (0..n1).map(|b| bstar.iter().position(|&y| y == rb[b]).unwrap()).collect();
+            let p1: Vec<Option<F>> = (0..n1).map(|a| if ra[a] != a { Some(sub(&lows[ra[a]], &lows[a])) } else { None }).collect();
+            let p2: Vec<Option<F>> = (0..n1).map(|b| if rb[b] != b { Some(sub(&ups[b], &ups[rb[b]])) } else { None }).collect();
+            let mut vf: Vec<(usize, [Option<F>; 3])> = vec![];
+            for i in 0..nval { if cuts.contains(&i) { continue; } vf.push((i, [Some(fs[i]), None, None])); }
+            let mut forms: Vec<F> = vec![];
+            let mut add = |g: &F, forms: &mut Vec<F>| { if !forms.contains(g) { forms.push(*g); } };
+            for g in p1.iter().flatten() { add(g, &mut forms); } for g in p2.iter().flatten() { add(g, &mut forms); }
+            for r in &cores { for g in r { add(g, &mut forms); } } for (_, fr) in &vf { for g in fr.iter().flatten() { add(g, &mut forms); } }
+            let mut okv = true;
+            for g in &forms { if try_prove(rows, g, nv, &mut gx.lc, true, &mut piv).is_none() { okv = false; break; } }
+            if okv {
+                gx.c.lemma_forms_leaf += forms.len() as u64; gx.c.rd_leaves += 1;
+                for g in forms { let r = min_prefix(gx, rows, &g).max(gx.n0); let id = if r == 0 { 0 } else { ids[r - 1] }; if gx.placed.insert((g, id)) { gx.place.entry(id).or_default().push(g); } }
+                gx.piv += piv;
+                return Ok(Plan { empty: false, facets: vf, dom: Some(DomPlan { astar: astar.clone(), bstar: bstar.clone(), ia, ib, p1, p2, cores }) });
+            }
+        }
+        gx.c.rd_fallback += 1;
+    }
+    let mut plan = Plan { empty: false, facets: vec![], dom: None };
     let mut where_ab: Vec<Option<(usize, usize)>> = vec![None; fs.len()];
     for a in 0..n1 { for b in 0..n1 { if let Some(i) = fi[a][b] { where_ab[i] = Some((a, b)); } } }
     for i in 0..fs.len() { if cuts.contains(&i) { continue; }
@@ -1070,7 +1101,7 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                             gx.plans.push(plan);
                         } else {
                             gx.c.leaves += 1; gx.c.leaves_by_k[(pa.lows.len() - 1).min(7)] += 1;
-                            let (pempty, pfac) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.facets.clone()) }; gx.leafctr += 1;
+                            let (pempty, pfac, pdom) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.facets.clone(), p.dom.as_ref().map(|d| (d.astar.clone(), d.bstar.clone(), d.ia.clone(), d.ib.clone(), d.p1.clone(), d.p2.clone(), d.cores.clone()))) }; gx.leafctr += 1;
                             if pempty {
                                 gx.c.empty_leaves += 1;
                                 let (dd, mu) = prove_empty2(rows, nv).ok_or("empty leaf: no emptiness certificate")?;
@@ -1078,6 +1109,25 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                                 toks.push(3); toks.push(5); push_cert_v(toks, &c, rows, &zero(), nv, &mut gx.rt)?;
                             } else {
                                 let klen = gx.kst.len(); let mut digits: Vec<u32> = vec![];
+                                if let Some((astar, bstar, ia, ib, p1, p2, cores)) = &pdom {
+                                    let slot = |gx: &Gx, g: &Option<F>| -> Result<u32, String> { match g { None => Ok(0), Some(g) => { let pos = gx.kst.iter().rposition(|x| x == g).ok_or("lemma form not in K at the leaf")?; let s = (klen - pos) as u32; if s > 65535 { return Err("slot too large".into()); } Ok(s) } } };
+                                    let m = pa.lows.len();
+                                    if m > 65535 { return Err("too many lows".into()); }
+                                    digits.push(astar.len() as u32); digits.push(bstar.len() as u32);
+                                    for &x in astar { digits.push(x as u32); } for &y in bstar { digits.push(y as u32); }
+                                    for a in 0..m { digits.push(ia[a] as u32); digits.push(slot(gx, &p1[a])?); }
+                                    for b in 0..m { digits.push(ib[b] as u32); digits.push(slot(gx, &p2[b])?); }
+                                    for r in cores { for g in r { digits.push(slot(gx, &Some(*g))?); } }
+                                    for (i, fr) in &pfac {
+                                        let mut sum = [0i128; NVMAX + 1]; let mut sl = [0u32; 3];
+                                        for (q, f) in fr.iter().enumerate() { sl[q] = slot(gx, f)?; if let Some(g) = f { for t in 0..=NVMAX { sum[t] += g[t]; } gx.c.slot_uses += 1; } }
+                                        if sum != fs[*i] { return Err("round trip: val facet is not the sum of its K rows".into()); }
+                                        for q in 0..3 { digits.push(sl[q]); } gx.c.facets += 1;
+                                    }
+                                    gx.c.kalive_sum += klen as u64;
+                                    let mut ps = PSLOTS.lock().unwrap(); ps.push(digits);
+                                    toks.push(3); toks.push(6); toks.push((1i128 << 102) + (ps.len() - 1) as i128);
+                                } else {
                                 for (i, fr) in &pfac {
                                     let mut sum = [0i128; NVMAX + 1]; let mut sl = [0u32; 3];
                                     for (q, f) in fr.iter().enumerate() {
@@ -1093,6 +1143,7 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                                 gx.c.kalive_sum += klen as u64;
                                 let mut ps = PSLOTS.lock().unwrap(); ps.push(digits);
                                 toks.push(3); toks.push(4); toks.push((1i128 << 102) + (ps.len() - 1) as i128);
+                                }
                             }
                         }
                         rows.truncate(base); ids.truncate(base); gx.stats.gen += 1;
@@ -1195,6 +1246,7 @@ fn main() {
     let hdr = parse_hdr(&format!("{}/hdr.txt", dir)).unwrap();
     let sel = get("pieces").unwrap_or("seed".to_string());
     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
+    if get("rd").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
@@ -1242,7 +1294,7 @@ fn main() {
     if FUSED.load(std::sync::atomic::Ordering::Relaxed) { let t_f = std::time::Instant::now(); let (n, tt, mt) = flush_deferred(); tot_toks += tt; max_toks = max_toks.max(mt); eprintln!("FUSED packed {} chunks in {:.1} s", n, t_f.elapsed().as_secs_f64()); }
     let secs = t_start.elapsed().as_secs_f64(); let c = &gx.c;
     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
-    println!("close1 {} close2 {}", c.close1, c.close2); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
+    println!("close1 {} close2 {} rd_leaves {} rd_fallback {}", c.close1, c.close2, c.rd_leaves, c.rd_fallback); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
         c.nodes, c.leaves, c.empty_leaves, c.cuts, c.dead, c.holes, c.lem, c.lem as f64 / c.leaves.max(1) as f64, c.lem_cheap, c.facets, c.slot_uses, c.dom_leaves, c.asz, c.bsz, c.dom_fail, c.leaves_by_k, c.kalive_sum as f64 / (c.leaves - c.empty_leaves).max(1) as f64);
     println!("round-trip: certificates decoded and re-verified {} ; outside the lane bounds {} ; pass-1 lp pivots {}", gx.rt.0, gx.rt.1, gx.piv);
     println!("PARMAX {:?}", *PARMAX.lock().unwrap());

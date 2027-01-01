@@ -34,7 +34,8 @@ stage() {   # stage NAME cmd... : run with /usr/bin/time, append a row (stdout o
 echo "cell $CELL fused $FUSED async $ASYNC_ARG maxn $MAXN leanfl [$LEANFL] splitn $SPLITN termpf $TERMPF noprof $NOPROF_ARG item $ID tag $T workers $WORKERS neg $NEG host $(uname -m) $(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//') nproc $(nproc) load $(cut -d' ' -f1-3 /proc/loadavg)"
 J0=$(date +%s)
 # 1. parmax pass, 2. conversion with dictionary
-if [ "$READER" = rv ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
+if [ "$READER" = rv ] || [ "$READER" = rd ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
+if [ "$READER" = rd ]; then DICTARG="$DICTARG rd=1"; fi   # DIRECT_LEAF: converter emits the dominance leaf (flag 6)
 if [ "$FUSED" = 1 ]; then   # ST7R_FUSED: ONE walk; the converter packs at the end with the lane widths of the whole item (D2 width fix inside the converter)
   printf 'conv0\t0\t0\t0\t0\n' >> "$STG"
   stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=$MAXN renonce=1 audit=1 fused=1 $DICTARG > $O/conv.log 2>$O/conv.err; rc=\$?; grep -h FUSED $O/conv.err >> $O/conv.log; exit \$rc"
@@ -49,7 +50,7 @@ grep -E '^(chunks|nodes|PARMAX|AUDIT|DICT|round-trip)' "$O/conv.log" | cut -c1-2
 grep -q ' errors 0 ' "$O/conv.log" || { tail -5 "$O/conv.log"; echo "CONVERTER ERRORS"; exit 1; }
 grep -q 'shared 0' "$O/conv.log" || { echo "AUDIT: shared low64 words"; exit 1; }
 # 3. dictionary entry evaluation (verified reader, compiled #eval)
-if [ "$READER" = rv ]; then DMOD="RHE.P_$T"; DFILE="RHE/P_$T.lean"; DTHM="RHE.P_$T.HDRV"; DARG="RV:P_$T"; mkdir -p "$O/d"; printf 'eval\t0\t0\t0\t0\n' >> "$STG"
+if [ "$READER" = rv ] || [ "$READER" = rd ]; then DMOD="RHE.P_$T"; DFILE="RHE/P_$T.lean"; DTHM="RHE.P_$T.HDRV"; DARG="RV:P_$T"; [ "$READER" = rd ] && DARG="RD:P_$T"; mkdir -p "$O/d"; printf 'eval\t0\t0\t0\t0\n' >> "$STG"
 else DMOD="RHDict.D_$T"; DFILE="RHDict/D_$T.lean"; DTHM="RHDict.D_$T.DICT_chk"; DARG="D_$T"
 "$R" evalmk "$O/d"
 stage eval bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/d/DictEval.lean > $O/d/FT.txt 2> $O/d/FT.err < /dev/null"
