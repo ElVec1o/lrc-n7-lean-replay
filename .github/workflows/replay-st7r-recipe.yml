@@ -175,6 +175,7 @@ jobs:
           ASYNC: ${{ matrix.job.as }}
           MAXN: ${{ matrix.job.mn }}
           LEANFL: ${{ matrix.job.lf }}
+          LEAFSPLIT: ${{ matrix.job.ls }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"
@@ -194,6 +195,7 @@ jobs:
             out/st7r/${{ matrix.job.id }}/mkmod.txt
             out/st7r/${{ matrix.job.id }}/build.log
             out/st7r/${{ matrix.job.id }}/neg_errors.txt
+            out/st7r/${{ matrix.job.id }}/leafsplit.tsv
             out/st7r/${{ matrix.job.id }}/TermPf.out
             out/peak-st7r-*.txt
             out/ledger-st7r-*.tsv

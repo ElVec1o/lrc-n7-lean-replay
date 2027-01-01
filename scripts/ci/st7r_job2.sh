@@ -33,6 +33,11 @@ stage() {   # stage NAME cmd... : run with /usr/bin/time, append a row (stdout o
 }
 echo "cell $CELL fused $FUSED async $ASYNC_ARG maxn $MAXN leanfl [$LEANFL] splitn $SPLITN termpf $TERMPF noprof $NOPROF_ARG item $ID tag $T workers $WORKERS neg $NEG host $(uname -m) $(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//') nproc $(nproc) load $(cut -d' ' -f1-3 /proc/loadavg)"
 J0=$(date +%s)
+if [ "${LEAFSPLIT:-0}" = 1 ]; then   # LEAF_SPLIT (measurement only, UNSOUND variants): compile the scratch module early so that a failure costs minutes, not the whole job
+  python3 -I scripts/ci/leafsplit_gen.py RHE/UNS_MEAS.lean; echo RHE.UNS_MEAS > "$O/ml_meas.list"
+  python3 -I scripts/ci/par_build_st7r.py "$O/ml_meas.list" lsx-meas 1 > "$O/meas_build.log" 2>&1 || { tail -30 "$O/meas_build.log"; tail -30 out/logs/RHE.UNS_MEAS.log; echo "UNS_MEAS BUILD FAILED"; exit 1; }
+  grep -E 'BUILD PASS' "$O/meas_build.log"
+fi
 # 1. parmax pass, 2. conversion with dictionary
 if [ "$READER" = rv ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
 if [ "$FUSED" = 1 ]; then   # ST7R_FUSED: ONE walk; the converter packs at the end with the lane widths of the whole item (D2 width fix inside the converter)
@@ -165,4 +170,27 @@ printf '%s\t' "$(add $(st conv0 3) $(st conv0 4) $(st conv 3) $(st conv 4))" "$(
   "$EL" "$KE" "$(st build 2)" "$((J1 - J0))" "$HEAD_S" "$(add $(st conv0 2) $(st conv 2))" "$(st eval 2)" "$(( (DM > EM ? DM : EM) / 1024 ))" "$(pk peak_sum_rssanon_mb)" "$(pk peak_used_mb)" "$(pk min_memavailable_mb)" "$(pk peak_swap_mb)" "$(pk max_concurrent_lean)" "$(hv stmt16)" "$(hv tok16)" "$(hv dict16)" >> "$O/result.tsv"
 printf '%s\n' "$(hv decls)" >> "$O/result.tsv"
 cat "$O/result.tsv"
+if [ "${LEAFSPLIT:-0}" = 1 ]; then
+  # LEAF_SPLIT: rebuild the SAME chunk files 4 more times on THIS runner: P2 (sound repeat of production, noise estimate) and the UNSOUND measurement variants F (facet loop short-circuited),
+  # L (lemma check short-circuited), W (both).  The variants are proved by `sorry` (UNSOUND_*), print sorryAx, are never uploaded and never evidence of anything; only the timing table is kept.
+  LS="$O/leafsplit.tsv"; printf 'variant\tsound\tmodules\tbuild_wall_s\tchunk_cpu_s\telab_ms\tkernel_ms\n' > "$LS"
+  msum() { awk -v a="$1" 'BEGIN{FS=": "} /User time \(seconds\)/{u+=$2} /System time \(seconds\)/{s+=$2} END{printf "%.1f", u+s}' $(ls out/time-RHE.$2_*.txt); }
+  lsum() { cat out/logs/RHE.$1_*.log | { grep took || true; } | { grep "$2" || true; } | awk '{v=$NF; if(v ~ /ms$/){sub("ms","",v)} else if(v ~ /s$/){sub("s","",v); v=v*1000}; s+=v} END{printf "%d", s}'; }
+  printf 'PRODUCTION(sound)\tyes\t%s\t%s\t%s\t%s\t%s\n' "$NM" "$(st build 2)" "$(msum x E_$T)" "$(lsum E_$T elaboration)" "$(lsum E_$T 'type checking')" >> "$LS"
+  for V in P2 F L W; do
+    MN="UNS${V}_$T"
+    if [ "$V" = P2 ]; then unset RVTHM EXTRAIMP; SND=yes; else export RVTHM="Delta5.N7acc.M1.UNS.UNSOUND_chunk_closedRV_$V"; export EXTRAIMP=RHE.UNS_MEAS; SND="NO_UNSOUND_sorry"; fi
+    DICTDIR="$O/d" SPLIT=$SPLITN TOKDEF=1 LINT0=1 "$R" mkmod "$MN" "$DARG" "RHE/$MN.lean" "$O"/x/*.qchunk > "$O/mkmod_$V.txt"
+    VM=$(sed 's/.*modules //' "$O/mkmod_$V.txt" | tr ',' ' '); : > "$O/ml_$V.list"; for m in $VM; do echo "RHE.$m" >> "$O/ml_$V.list"; done
+    W0=$(date +%s.%N); set +e
+    python3 -I scripts/ci/par_build_st7r.py "$O/ml_$V.list" "lsx-$V" "$WORKERS" > "$O/build_$V.log" 2>&1; VRC=$?
+    set -e; W1=$(date +%s.%N)
+    [ "$VRC" = 0 ] || { tail -20 "$O/build_$V.log"; echo "LEAFSPLIT variant $V BUILD FAILED"; exit 1; }
+    printf '%s\t%s\t%s\t%.1f\t%s\t%s\t%s\n' "$V" "$SND" "$(echo $VM | wc -w)" "$(awk -v a="$W1" -v b="$W0" 'BEGIN{print a-b}')" "$(msum x $MN)" "$(lsum $MN elaboration)" "$(lsum $MN 'type checking')" >> "$LS"
+    if [ "$V" != P2 ]; then grep -h "depends on axioms" out/logs/RHE.${MN}_*.log | head -1 | cut -c1-200 | sed 's/^/NOTE (expected, unsound): /'; fi
+    rm -f .lake/build/lib/lean/RHE/${MN}_* RHE/${MN}_*.lean
+  done
+  unset RVTHM EXTRAIMP
+  echo "LEAFSPLIT TABLE (variants F L W are UNSOUND, timing only, not evidence):"; cat "$LS"
+fi
 echo "ST7R ITEM $ID cell $CELL PASS"
