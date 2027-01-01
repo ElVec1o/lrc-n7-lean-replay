@@ -212,9 +212,12 @@ jobs:
         run: |
           for f in out/arts/rkr-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
           for c in old new; do echo "== conv $c"; grep -E '^(nodes|K2|close1|PARMAX|FUSED PARMAX|DICT|AUDIT)' out/arts/rkr-$c/conv.log 2>/dev/null | cut -c1-260; done | tee -a out-summary.txt
-          if [ -f out/arts/rkr-old/decl.txt ] && [ -f out/arts/rkr-new/decl.txt ]; then
-            WO=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw out/arts/rkr-old/conv.log); WN=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw out/arts/rkr-new/conv.log)
-            echo "W old $WO new $WN" | tee -a out-summary.txt
-            python3 -I scripts/ci/st7r_stmt_gate_rk.py cmp out/arts/rkr-old/decl.txt "$WO" out/arts/rkr-new/decl.txt "$WN" 2>&1 | tee -a out-summary.txt
+          DO=$(ls out/arts/rkr-old/out/st7r/*/decl.txt 2>/dev/null | head -1); DN=$(ls out/arts/rkr-new/out/st7r/*/decl.txt 2>/dev/null | head -1)
+          if [ -n "$DO" ] && [ -n "$DN" ]; then
+            CO=$(ls out/arts/rkr-old/out/st7r/*/conv.err | head -1); CN=$(ls out/arts/rkr-new/out/st7r/*/conv.err | head -1)
+            WO=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw "$CO"); WN=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parw "$CN")
+            BO=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parbe "$CO"); BN=$(python3 -I scripts/ci/st7r_stmt_gate_rk.py parbe "$CN")
+            echo "W old $WO new $WN BE old $BO new $BN" | tee -a out-summary.txt
+            python3 -I scripts/ci/st7r_stmt_gate_rk.py cmpbe "$DO" "$WO" "$BO" "$DN" "$WN" "$BN" 13 2>&1 | tee -a out-summary.txt
           else echo "GATE: cells missing" | tee -a out-summary.txt; fi
           { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
