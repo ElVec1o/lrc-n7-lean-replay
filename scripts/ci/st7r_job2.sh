@@ -16,7 +16,7 @@
 # READER=rv (env): the packed verified reader (WLeafRV12 chunk_closedRV, no dictionary): no dictionary conversion/eval/module; a Par module RHE.P_<tag> replaces RHDict.D_<tag>; kind-2 chunks (if any) fall back to R4.
 # Nothing generated is stored in git.  The item theorem is  item_good : CascOKOn hdrSt7R [0..6] -> Good PAR (GoalW hdrSt7R) T0 : the cascade facts hC stay a HYPOTHESIS in this pilot.
 set -eo pipefail
-ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-dict}"; FUSED="${FUSED:-0}"; ASYNC_ARG="${ASYNC:-0}"; unset ASYNC; MAXN="${MAXN:-100}"; LEANFL="${LEANFL:-}"
+ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-rd}"; FUSED="${FUSED:-0}"; ASYNC_ARG="${ASYNC:-0}"; unset ASYNC; MAXN="${MAXN:-100}"; LEANFL="${LEANFL:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
 SRC="data/st7r_pilot/it_$ID"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }

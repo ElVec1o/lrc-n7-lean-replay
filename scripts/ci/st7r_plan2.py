@@ -23,8 +23,12 @@ FU = [c('a945_rv_ctl', 'a945', 3, 40, 0, 0, 0, 'rv'), c('a945_rv_fused', 'a945',
       c('adc8_rv_fasync', 'adc8', 1, 100000, 0, 0, 0, 'rv', 1, 1, 100, '-j4 -s65536'), c('adc8_rv_fused', 'adc8', 3, 40, 0, 0, 0, 'rv', 1)]
 # DIRECT_LEAF (2027-01-02): the dominance leaf reader (WLeafRD2 chunk_closedRD; converter rd=1), same settings as the control a945_rv_fmn200
 RD = [c('a945_rd_fmn200', 'a945', 3, 40, 0, 0, 0, 'rd', 1, 0, 200), c('adc8_rdneg_fused', 'adc8', 3, 40, 0, 0, 1, 'rd', 1)]
+# DIRECT_LEAF2 (2027-01-02): breadth, RV control and RD on the same items in the same run (fused, maxnodes 200, 3 workers)
+BR = [c(it + '_' + r + '_fmn200', it, 3, 40, 0, 0, 0, r, 1, 0, 200) for it in ('d591', 'p252') for r in ('rv', 'rd')]
+# production default: the dominance reader (rd), fused conversion, maxnodes 200, 3 workers; cell name prod_<item>
+PROD = [c('prod_' + it, it, 3, 40, 0, 0, 0, 'rd', 1, 0, 200) for it in ('adc8', 'd591', 'p252', 'a945')]
 sel = sys.argv[1] if len(sys.argv) > 1 else 'all'
-js = J if sel == 'all' else [j for j in J + RV + FU + RD if j['name'] in sel.split(',')]
+js = J if sel == 'all' else [j for j in J + RV + FU + RD + BR + PROD if j['name'] in sel.split(',')]
 assert js, 'no job selected'
 print('jobs=' + json.dumps(js, separators=(',', ':')))
 print('n=%d' % len(js))
