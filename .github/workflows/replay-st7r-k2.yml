@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: m
         env:
-          SEL: ${{ inputs.cells || 'd3x' }}
+          SEL: ${{ inputs.cells || 'd3fix,d3neg' }}
           ITEM: ${{ inputs.item || 'dd718387b04cb5fb' }}
           MT: ${{ inputs.maxtotal || '20000' }}
         run: |
