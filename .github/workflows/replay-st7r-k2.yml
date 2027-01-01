@@ -118,6 +118,7 @@ jobs:
             out/st7r/${{ matrix.job.id }}/build.log
             out/st7r/${{ matrix.job.id }}/neg_errors.txt
             out/st7r/${{ matrix.job.id }}/audit_shared.txt
+            out/st7r/${{ matrix.job.id }}/XT.out
             out/st7r/${{ matrix.job.id }}/E_*.ledger.tsv
             out/peak-st7r-*.txt
             out/ledger-st7r-*.tsv

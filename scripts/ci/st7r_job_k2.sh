@@ -32,6 +32,7 @@ t = t.replace('import RHDict.%s\n' % dm, '').replace(' RHDict.%s' % dm, '')
 t = t.replace('\nopen Delta5', '\nopen Delta5', 1)
 i = t.index('\nopen Delta5'); j = t.index('\n', i + 1)
 t = t[:j + 1] + 'def PAR : Par := mkPar %s\n' % par + t[j + 1:]
+t = t.replace('set_option maxRecDepth 100000', 'set_option maxRecDepth 100000\\nset_option profiler true\\nset_option profiler.threshold 3000', 1)
 open(out, 'w', encoding='utf-8').write(t)
 PYX
   stage xcheck bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/XT.lean > $O/XT.out 2>&1; echo rc=\$? >> $O/XT.out"

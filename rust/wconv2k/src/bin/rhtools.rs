@@ -190,7 +190,7 @@ fn mkmod(args: &[String]) {
         let conj: Vec<String> = exts.iter().map(|e| format!("Good PAR (GoalW hdrSt7R) EXT_{}", nm(&e.key))).collect();
         let big = n > 64;   // D3 CI: a right-nested conjunction of ~2800 cells fails to elaborate (ExtAll undefined); above 64 cells ExtAll is indexed over the list EXTS (same content: Good of every cell)
         let mut ea = String::new();
-        if big { let l: Vec<String> = exts.iter().map(|e| format!("EXT_{}", nm(&e.key))).collect(); writeln!(defs, "def EXTS : List ℕ := [{}]", l.join(", ")).unwrap(); ea = String::from("∀ i, i < EXTS.length → Good PAR (GoalW hdrSt7R) (EXTS.getD i 0)"); }
+        if big { let l: Vec<String> = exts.iter().map(|e| format!("EXT_{}", nm(&e.key))).collect(); writeln!(defs, "noncomputable def EXTS : List ℕ := [{}]", l.join(", ")).unwrap(); ea = String::from("∀ i, i < EXTS.length → Good PAR (GoalW hdrSt7R) (EXTS.getD i 0)"); }
         else { for (i, c) in conj.iter().enumerate() { if i + 1 < n { ea.push_str(&format!("{} ∧ ", c)); } else { ea.push_str(c); } } }
         for (i, e) in exts.iter().enumerate() {
             if big { writeln!(projs, "theorem ext_{} (h : ExtAll) : Good PAR (GoalW hdrSt7R) EXT_{} := h {} (by decide +kernel)", nm(&e.key), nm(&e.key), i).unwrap(); continue; }
