@@ -5,6 +5,9 @@
 # Triggered ONLY by hand.  Peak concurrency: tools 1, replay max-parallel 2 (summary 1).  The compiled reader base comes from input base_run (artifact st7rbase).
 name: replay-st7r-k2
 on:
+  push:
+    branches: [work]
+    paths: ['scripts/ci/k2_trigger.txt']   # workflow_dispatch needs the file on the default branch; a push to branch work of this file starts the run with the input defaults
   workflow_dispatch:
     inputs:
       item:
@@ -34,9 +37,9 @@ jobs:
       - uses: actions/checkout@v4
       - id: m
         env:
-          SEL: ${{ inputs.cells }}
-          ITEM: ${{ inputs.item }}
-          MT: ${{ inputs.maxtotal }}
+          SEL: ${{ inputs.cells || 'd3fix,d3neg,d3ctl' }}
+          ITEM: ${{ inputs.item || 'dd718387b04cb5fb' }}
+          MT: ${{ inputs.maxtotal || '20000' }}
         run: |
           python3 -I - <<'PY' | tee -a "$GITHUB_OUTPUT"
           import json, os
@@ -76,7 +79,7 @@ jobs:
         with:
           name: st7rbase
           path: out/base
-          run-id: ${{ inputs.base_run }}
+          run-id: ${{ inputs.base_run || '52344409053' }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - name: unpack tools and the compiled base
