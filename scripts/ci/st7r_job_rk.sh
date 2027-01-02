@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHE
 SRC="data/st7r_pilot/it_$ID"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
 if [ -f "$SRC/hdr_own.txt" ]; then cp "$SRC/hdr_own.txt" "$O/it/hdr.txt"; else cp data/st7r_pilot/hdr.txt "$O/it/hdr.txt"; fi
-cp "$SRC"/items/* "$O/it/items/"; cp "$SRC"/pieces/* "$O/it/pieces/"; cp "$SRC"/done.log "$SRC"/queue.log "$SRC"/seed.done "$O/it/"
+cp "$SRC"/items/* "$O/it/items/"; cp "$SRC"/pieces/* "$O/it/pieces/"; for pp in "$O"/it/pieces/*.bin.part0; do [ -e "$pp" ] || continue; b="${pp%.part0}"; cat "$b".part* > "$b"; rm -f "$b".part*; done; cp "$SRC"/done.log "$SRC"/queue.log "$SRC"/seed.done "$O/it/"
 W="rust/wconv2k/target/release/wconv2"; R="rust/wconv2k/target/release/rhtools"
 OUT=.lake/build/lib/lean; LP="$(lake env printenv LEAN_PATH)"; LEAN="$(lake env which lean)"
 STG="$O/stages.tsv"; printf 'stage\twall_s\tuser_s\tsys_s\tmaxrss_kb\n' > "$STG"
