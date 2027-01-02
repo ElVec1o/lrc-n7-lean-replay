@@ -37,10 +37,10 @@ if [ "$MODE" = census ]; then
     echo "$ROW" | cut -f7 | tr ',' '\n' > "$O/queue.log"; : > "$O/done.log"
   fi
   NQ0=$(wc -l < "$O/queue.log"); ND0=$(wc -l < "$O/done.log")
-  bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$O/guard.log" "out=$O " "$O/STOP" &
+  bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$O/guard.log" "out=$O " "$O/STOP" & GPID=$!
   t0=$(date +%s)
   timeout -k 30 "$TMO_S" "$TIMEBIN" -f 'engine wall %e user %U sys %S maxrss_kb %M' "$ENGINE" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$O" thr="$THR" stop=0 nostream=1 qb=1000000 wall="$WALL_S" > "$O/engine.out" 2> "$O/engine.err"
-  rc=$?; t1=$(date +%s); wait
+  rc=$?; t1=$(date +%s); sleep 3; kill $GPID 2>/dev/null; wait $GPID 2>/dev/null
   tail -3 "$O/engine.err"; tail -2 "$O/engine.out"
   # new items = item files not in the shipped set (children created by this or earlier runs)
   (cd "$O/items" && ls | while read f; do [ -f "../../../../data/st7r/items/$f" ] || echo "$f"; done > ../newitems.txt)
@@ -48,7 +48,7 @@ if [ "$MODE" = census ]; then
   if [ "$NNEW" -gt 0 ]; then tar cJf "$O/items-new.tar.xz" -C "$O" $(sed 's,^,items/,' "$O/newitems.txt"); fi
   ND=$(wc -l < "$O/done.log"); NQ=$(wc -l < "$O/queue.log")
   MISSING=$(awk 'NR==FNR{d[$1]=1; next} !($1 in d){m++} END{print m+0}' "$O/done.log" "$O/queue.log")
-  PEAK=$(cat "$O/guard.log.peak" 2>/dev/null || echo -1)
+  PEAK=$(cat "$O/guard.log.peak" 2>/dev/null || echo -1); KB=$(grep -ho "maxrss_kb [0-9]*" "$O/engine.err" | awk '{if($2>m)m=$2} END{print m+0}'); [ "$((KB/1024))" -gt "$PEAK" ] && PEAK=$((KB/1024))
   awk -v nm="$NAME" -v d0="$ND0" -v q0="$NQ0" -v rc="$rc" -v w="$((t1-t0))" -v pk="$PEAK" -v miss="$MISSING" -v host="$HOST" -v thr="$THR" -v nnew="$NNEW" '
     NR>d0 && $1!="seed"{n++; nodes+=$3; if($2=="split") sp++; secs+=$15; if ($10>0) bad++; if ($11>0) un++; kids+=$16}
     END{printf "shard\trc\twall_s\tthr\titems_run\tnodes\tsplits\tkids_appended\titems_with_bad\titems_with_unres\tcpu_s_sum\tqueue_total\tdone_total\tmissing\tpeak_mb\tnew_items\thost\n%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.0f\t%d\t%d\t%d\t%d\t%d\t%s\n", nm, rc, w, thr, n, nodes, sp, kids, bad, un, secs, 0, 0, miss, pk, nnew, host}' "$O/done.log" > "$O/summary.tsv"
@@ -61,19 +61,19 @@ fi
 
 if [ "$MODE" = piece ]; then
   ID="$NAME"; G="out/gen/$ID"; A="out/art/$ID"; mkdir -p "$A/items" "$A/pieces"
-  bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$A/guard.log" "out=$G" "$G/STOP" &
+  bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$A/guard.log" "out=$G" "$G/STOP" & GPID=$!
   t0=$(date +%s)
   "$TIMEBIN" -f 'gen wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_gen.sh "$ID" "$G" "$ENGINE" > "$A/gen.log" 2>&1; g=$?
   t1=$(date +%s); tail -4 "$A/gen.log"; STATUS=GEN_OK
-  if [ "$g" = 3 ] && [ "$RESFIX" = 1 ]; then
+  if { [ "$g" = 3 ] || { [ "$g" = 2 ] && grep -q "NOT CLEAN" "$A/gen.log"; }; } && [ "$RESFIX" = 1 ]; then   # exit 3 = UNRES cells, exit 2 with NOT CLEAN = BAD cells; resfix rebuilds both (tags 6 and 7)
     echo "UNRES cells reported: resfix pass (same engine build)"
     "$TIMEBIN" -f 'resfix wall %e user %U sys %S maxrss_kb %M' "$ENGINE" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT resfix="$ID" dir="$G" > "$A/res.txt" 2> "$A/res.err"; r=$?
     cat "$A/res.txt" | cut -c1-300; tail -2 "$A/res.err"
     if [ "$r" = 0 ] && grep -q "^RESFIX $ID .* unres=0" "$A/res.txt" && [ -f "$G/pieces/$ID.bin.res" ]; then mv "$G/pieces/$ID.bin" "$G/pieces/$ID.bin.unres"; mv "$G/pieces/$ID.bin.res" "$G/pieces/$ID.bin"; g=0; STATUS=RESFIX_OK; PB2=$(wc -c < "$G/pieces/$ID.bin"); PS2=$(sha256sum "$G/pieces/$ID.bin" | cut -c1-16); awk -F"\t" -v OFS="\t" -v b="$PB2" -v h="$PS2" '{$9=b; $10=h; print}' "$G/gen.txt" > "$G/gen.tmp" && mv "$G/gen.tmp" "$G/gen.txt"
     else STATUS=RESFIX_FAIL; fi
   elif [ "$g" != 0 ]; then STATUS="GEN_FAIL_$g"; fi
-  wait
-  PEAK=$(cat "$A/guard.log.peak" 2>/dev/null || echo -1)
+  sleep 3; kill $GPID 2>/dev/null; wait $GPID 2>/dev/null
+  PEAK=$(cat "$A/guard.log.peak" 2>/dev/null || echo -1); KB=$(grep -ho "maxrss_kb [0-9]*" "$A/gen.log" "$A/res.err" 2>/dev/null | awk '{if($2>m)m=$2} END{print m+0}'); [ "$((KB/1024))" -gt "$PEAK" ] && PEAK=$((KB/1024))   # the larger of the guard peak and the time(1) maxrss of the engine
   if [ -f "$G/pieces/$ID.bin" ]; then PB=$(wc -c < "$G/pieces/$ID.bin"); PS=$(sha256sum "$G/pieces/$ID.bin" | cut -c1-16); else PB=0; PS=-; fi
   DG=$(awk -v id="$ID" '$1==id{print $2}' data/st7r/digests.tsv 2>/dev/null | head -1); DGS=nopin; [ -n "$DG" ] && { [ "$DG" = "$PS" ] && DGS=DIGEST_EQUAL || DGS=DIGEST_DIFFERS; }
   GT="-"; [ -f "$G/gen.txt" ] && GT=$(cat "$G/gen.txt" | tr '\t' ' ')
