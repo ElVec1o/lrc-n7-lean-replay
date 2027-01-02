@@ -18,7 +18,12 @@
 set -eo pipefail
 ID="$1"; WORKERS="${2:-1}"; NEG="${3:-0}"; T="${ID:0:8}"; SPLITN="${SPLITN:-40}"; TERMPF="${TERMPF:-0}"; NOPROF_ARG="${NOPROF:-0}"; unset NOPROF; CELL="${CELL:-x}"; READER="${READER:-rd}"; FUSED="${FUSED:-0}"; ASYNC_ARG="${ASYNC:-0}"; unset ASYNC; MAXN="${MAXN:-100}"; LEANFL="${LEANFL:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
-O="out/st7r/$ID"; rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
+O="out/st7r/$ID"; STG="$O/stages.tsv"
+# THROUGHPUT: TAIL_ONLY=1 resumes an item whose head (conversion .. modules.list, DRY=1 run) is already done: st7r_prod_job.sh PIPE=1 runs the head of item i+1 under the build of item i
+if [ "${TAIL_ONLY:-0}" = 1 ]; then
+  . "$O/head.env"; J0=$(( $(date +%s) - HEAD_WALL ))
+else
+rm -rf "$O"; mkdir -p "$O/it/items" "$O/it/pieces" out/logs RHDict RHE
 SRC="${SRCDIR:-data/st7r_pilot/it_$ID}"; [ -d "$SRC" ] || { echo "unknown item $ID"; exit 1; }
 cp "${HDRFILE:-data/st7r_pilot/hdr.txt}" "$O/it/hdr.txt"; cp "$SRC"/items/* "$O/it/items/"; cp "$SRC"/pieces/* "$O/it/pieces/"; cp "$SRC"/done.log "$SRC"/queue.log "$SRC"/seed.done "$O/it/"
 W="rust/wconv2/target/release/wconv2"; R="rust/wconv2/target/release/rhtools"
@@ -124,7 +129,8 @@ if [ -n "${STMTREF:-}" ] && [ -f "$STMTREF" ] && awk -v id="$ID" '$1==id{f=1} EN
 else echo "STATEMENT GATE: no reference row for $ID (recorded only)"; fi
 { echo "$DMOD"; for m in $MODS; do echo "RHE.$m"; done; echo "RHE.X_$T"; } > "$O/modules.list"
 echo "modules: $(wc -l < "$O/modules.list"), generated source $(du -sk $DFILE RHE/E_${T}_*.lean | awk '{s+=$1} END{print s}') KB"
-if [ -n "$DRY" ]; then echo DRY; exit 0; fi
+if [ -n "$DRY" ]; then declare -p DFILE DMOD LAST MODS > "$O/head.env"; echo "HEAD_WALL=$(( $(date +%s) - J0 ))" >> "$O/head.env"; echo DRY; exit 0; fi
+fi   # end of the head (skipped when TAIL_ONLY=1)
 # 6. kernel check of everything
 B0=$(date +%s.%N); HEAD_S=$(awk -v a="$B0" -v b="$J0" 'BEGIN{printf "%.1f", a-b}'); set +e
 python3 -I scripts/ci/par_build_st7r.py "$O/modules.list" "st7r-$ID" "$WORKERS" > "$O/build.log" 2>&1; RC=$?
