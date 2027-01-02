@@ -7,7 +7,7 @@
 #   MODE piece  : exact engine in cert mode (scripts/ci/st7r_gen.sh, the command of K7_CLOSE/runitem4.sh) for ONE item id NAME, then, when the engine reports UNRES cells and RESFIX=1, the resfix
 #                 pass of the SAME engine build (`resfix=ID dir=...`, exact rational re-search of each UNRES cell); digest check against data/st7r/digests.tsv when a row exists; result dir
 #                 out/art/NAME = {gen.txt, res.txt, done.log, queue.log, hdr.txt, seed.done, items/NAME.item, pieces/NAME.bin.xz} (what st7r_job2.sh reads as SRCDIR after `unxz`).
-# Env: ENGINE (default rust/n6c9d/target/release/n6c9d), CEIL_MB (default 14000), THR, WALL_S, PLAN, RESUME_DIR, RESFIX (1).
+# Env: PIECE_TMO_S (piece mode hard limit, default 10800 s), ENGINE (default rust/n6c9d/target/release/n6c9d), CEIL_MB (default 14000), THR, WALL_S, PLAN, RESUME_DIR, RESFIX (1).
 # Memory: scripts/ci/eci_memguard.sh sums the RSS of the engine processes every 2 s, writes peak_mb, touches STOP above the ceiling (graceful stop between items) and kills 20 s later.
 set -uo pipefail
 MODE="$1"; NAME="$2"
@@ -63,7 +63,7 @@ if [ "$MODE" = piece ]; then
   ID="$NAME"; G="out/gen/$ID"; A="out/art/$ID"; mkdir -p "$A/items" "$A/pieces"
   bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$A/guard.log" "out=$G" "$G/STOP" & GPID=$!
   t0=$(date +%s)
-  "$TIMEBIN" -f 'gen wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_gen.sh "$ID" "$G" "$ENGINE" > "$A/gen.log" 2>&1; g=$?
+  timeout -k 30 "${PIECE_TMO_S:-10800}" "$TIMEBIN" -f 'gen wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_gen.sh "$ID" "$G" "$ENGINE" > "$A/gen.log" 2>&1; g=$?   # hard limit 3 h: a non-terminating search (a258bc47) must not burn a 355 min slot
   t1=$(date +%s); tail -4 "$A/gen.log"; STATUS=GEN_OK
   if { [ "$g" = 3 ] || { [ "$g" = 2 ] && grep -q "NOT CLEAN" "$A/gen.log"; }; } && [ "$RESFIX" = 1 ]; then   # exit 3 = UNRES cells, exit 2 with NOT CLEAN = BAD cells; resfix rebuilds both (tags 6 and 7)
     echo "UNRES cells reported: resfix pass (same engine build)"
@@ -71,7 +71,7 @@ if [ "$MODE" = piece ]; then
     cat "$A/res.txt" | cut -c1-300; tail -2 "$A/res.err"
     if [ "$r" = 0 ] && grep -q "^RESFIX $ID .* unres=0" "$A/res.txt" && [ -f "$G/pieces/$ID.bin.res" ]; then mv "$G/pieces/$ID.bin" "$G/pieces/$ID.bin.unres"; mv "$G/pieces/$ID.bin.res" "$G/pieces/$ID.bin"; g=0; STATUS=RESFIX_OK; PB2=$(wc -c < "$G/pieces/$ID.bin"); PS2=$(sha256sum "$G/pieces/$ID.bin" | cut -c1-16); awk -F"\t" -v OFS="\t" -v b="$PB2" -v h="$PS2" '{$9=b; $10=h; print}' "$G/gen.txt" > "$G/gen.tmp" && mv "$G/gen.tmp" "$G/gen.txt"
     else STATUS=RESFIX_FAIL; fi
-  elif [ "$g" != 0 ]; then STATUS="GEN_FAIL_$g"; fi
+  elif [ "$g" = 124 ] || [ "$g" = 137 ]; then STATUS="GEN_TIMEOUT_OR_KILLED_$g"; elif [ "$g" != 0 ]; then STATUS="GEN_FAIL_$g"; fi
   sleep 3; kill $GPID 2>/dev/null; wait $GPID 2>/dev/null
   PEAK=$(cat "$A/guard.log.peak" 2>/dev/null || echo -1); KB=$(grep -ho "maxrss_kb [0-9]*" "$A/gen.log" "$A/res.err" 2>/dev/null | awk '{if($2>m)m=$2} END{print m+0}'); [ "$((KB/1024))" -gt "$PEAK" ] && PEAK=$((KB/1024))   # the larger of the guard peak and the time(1) maxrss of the engine
   if [ -f "$G/pieces/$ID.bin" ]; then PB=$(wc -c < "$G/pieces/$ID.bin"); PS=$(sha256sum "$G/pieces/$ID.bin" | cut -c1-16); else PB=0; PS=-; fi
