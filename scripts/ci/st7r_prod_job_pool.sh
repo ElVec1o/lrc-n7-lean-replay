@@ -41,6 +41,10 @@ cleanup() {  # delete generated sources, oleans, logs of ONE item (tag = first 8
   rm -rf "out/gen/$1/pieces" "out/st7r/$1/x" "out/st7r/$1/it"
 }
 
+savefail() {   # DIAGNOSTICS (2027-01-02, after j00006/110d5ae8): a failed prep/gen used to leave no log in the artifact; keep converter log/err, engine log tail and the item log tail under keep/<id>
+  local id="$1"; mkdir -p "$P/keep/$id"; cp out/st7r/$id/conv.log out/st7r/$id/conv.err out/st7r/$id/stages.tsv "$P/keep/$id/" 2>/dev/null; cp "out/gen/$id/gen.txt" "$P/keep/$id/" 2>/dev/null
+  { tail -c 4000 "$P/gen_$id.log" 2>/dev/null; echo "-----"; tail -c 6000 "$P/item_$id.log" 2>/dev/null; } > "$P/keep/$id/tail.log"; grep -c ERROR "out/st7r/$id/conv.log" 2>/dev/null | sed 's/^/conv_ERROR_lines /' >> "$P/keep/$id/tail.log"; grep ERROR "out/st7r/$id/conv.log" 2>/dev/null | head -5 >> "$P/keep/$id/tail.log"
+}
 avail_mb() { awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 999999; }
 LOOK="${LOOK:-2}"; ENGMIN_MB="${ENGMIN_MB:-7000}"; POOLMIN4_MB="${POOLMIN4_MB:-12000}"
 if [ "$WORKERS" -ge 4 ] && [ "$(avail_mb)" -lt "$POOLMIN4_MB" ]; then echo "memory gate: MemAvailable $(avail_mb) MB < $POOLMIN4_MB: pool of 3 instead of $WORKERS"; WORKERS=3; fi
@@ -83,14 +87,14 @@ for id in $LIST; do
   echo "=== $JOB item $N $id $(date -u +%T) (prepared $SEQ, finished $(ls "$Q/fin" | wc -l))"
   bash scripts/ci/st7r_gen.sh "$id" "out/gen/$id" "$ENGINE" > "$P/gen_$id.log" 2>&1; g=$?
   if [ "$g" = 3 ]; then row "$id" SKIP_UNRES "engine reports UNRES cells: needs resfix engine and the K2 path"; cleanup "$id"; continue; fi
-  if [ "$g" != 0 ]; then row "$id" FAIL_GEN "engine or item not clean (exit $g)"; tail -3 "$P/gen_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; fi
+  if [ "$g" != 0 ]; then savefail "$id"; row "$id" FAIL_GEN "engine or item not clean (exit $g)"; tail -3 "$P/gen_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; fi
   DG=$(cut -f10 "out/gen/$id/gen.txt")
   if [ -f data/st7r/digests.tsv ] && awk -v id="$id" '$1==id{f=1} END{exit !f}' data/st7r/digests.tsv; then
     awk -v id="$id" -v d="$DG" '$1==id{ if ($2==d) ok=1; else bad=1 } END{exit (ok && !bad) ? 0 : 1}' data/st7r/digests.tsv || { row "$id" FAIL_DIGEST "regenerated piece sha16 $DG differs from data/st7r/digests.tsv"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; }
   fi
   if PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then
     SEQ=$((SEQ+1)); echo "$id" >> "$Q/order.txt"; cp "out/st7r/$id/modules.list" "$Q/.tmp_$id"; mv "$Q/.tmp_$id" "$Q/$(printf %04d $SEQ)_$id.list"
-  else row "$id" FAIL_REPLAY "prep failed, see item_$id.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; fi
+  else savefail "$id"; row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; fi
 done
 touch "$Q/prep_end" "$Q/END"
 wait "$FINPID"; wait "$POOLPID"; PRC=$?
