@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: CC-BY-4.0
-# eci_job.sh MODE NAME : ONE hosted job of the engine-only CI (workflow engine-ci.yml).  Everything it produces is small result text or a compressed piece; nothing is generated into git.
+# eci_job.sh MODE NAME : ONE hosted job of the engine-only CI (workflow replay-st7r-recipe.yml (jobs eci_plan, eci)).  Everything it produces is small result text or a compressed piece; nothing is generated into git.
 #   MODE census : f64 engine (nostream, qb=1e6, same command line as OPEN_LEAVES/census_driver.sh) over the roots listed for shard NAME in $PLAN (tsv: shard, thr, wall_s, ceil_mb, tmo_s, est_h, ids),
 #                 children appended FIFO inside the job.  Result dir out/cen/NAME = {done.log, queue.log, bad.txt, items-new.tar.xz, summary.tsv, guard.log}.  Resumable: RESUME_DIR/NAME holds the
 #                 done.log / queue.log / items of an earlier run of the same shard (the engine skips ids already in done.log and continues the queue).

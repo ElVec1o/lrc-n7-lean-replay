@@ -23,6 +23,18 @@ on:
         description: "run id holding the st7rrv artifact (compiled RV chain); blank: build it in this run when an rv cell is selected"
         type: string
         default: ""
+      engine_cells:
+        description: "ENGINE_CI: blank = normal replay run; census:all | census:NAME,.. | census:@FILE | piece:ID,.. | piece:@FILE runs ONLY the engine jobs (jobs eci_plan, eci) and none of the replay jobs"
+        type: string
+        default: ""
+      engine_maxpar:
+        description: "ENGINE_CI: concurrent engine jobs (matrix max-parallel)"
+        type: string
+        default: "3"
+      resume_run:
+        description: "ENGINE_CI census: run id holding cen-<shard> artifacts of an earlier engine run (blank: start the shards from their roots)"
+        type: string
+        default: ""
       gen_run:
         description: "engine-ci run id holding eci-piece-<id> artifacts: the production job takes the pieces from there instead of regenerating them (blank: regenerate in the job)"
         type: string
@@ -37,6 +49,7 @@ permissions:
 
 jobs:
   plan:
+    if: ${{ inputs.engine_cells == '' }}
     runs-on: ubuntu-24.04
     outputs:
       jobs: ${{ steps.m.outputs.jobs }}
@@ -290,7 +303,7 @@ jobs:
 
   summary:
     needs: [plan, replay]
-    if: always()
+    if: ${{ always() && inputs.engine_cells == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -301,3 +314,78 @@ jobs:
         run: |
           for f in out/arts/st7rr-*/result.tsv; do echo "== $f"; cat "$f"; done | tee out-summary.txt
           { echo '```'; cat out-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  eci_plan:
+    if: ${{ inputs.engine_cells != '' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.engine_cells }}
+        run: python3 -I scripts/ci/eci_plan.py "$SEL" | tee -a "$GITHUB_OUTPUT"
+
+  eci:
+    needs: eci_plan
+    runs-on: ubuntu-24.04
+    name: ${{ matrix.job.mode }} ${{ matrix.job.name }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.engine_maxpar) }}
+      matrix:
+        job: ${{ fromJSON(needs.eci_plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the engine
+        run: (cd rust/n6c9d && cargo build --release 2>&1 | tail -2)
+      - name: download the resume state
+        if: ${{ inputs.resume_run != '' && matrix.job.mode == 'census' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: cen-${{ matrix.job.name }}
+          path: out/resume/${{ matrix.job.name }}
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: run the engine job
+        timeout-minutes: 340
+        env:
+          MODE: ${{ matrix.job.mode }}
+          NAME: ${{ matrix.job.name }}
+          CEIL_MB: ${{ matrix.job.ceil }}
+        shell: bash
+        run: |
+          if [ "$MODE" = census ]; then export RESUME_DIR="$PWD/out/resume"; fi
+          bash scripts/ci/eci_job.sh "$MODE" "$NAME" 2>&1 | tee out-eci.log
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.job.mode == 'census' }}
+        with:
+          name: cen-${{ matrix.job.name }}
+          path: |
+            out/cen/${{ matrix.job.name }}/done.log
+            out/cen/${{ matrix.job.name }}/queue.log
+            out/cen/${{ matrix.job.name }}/bad.txt
+            out/cen/${{ matrix.job.name }}/items-new.tar.xz
+            out/cen/${{ matrix.job.name }}/summary.tsv
+            out/cen/${{ matrix.job.name }}/guard.log
+            out/cen/${{ matrix.job.name }}/engine.err
+            out-eci.log
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.job.mode == 'piece' }}
+        with:
+          name: eci-piece-${{ matrix.job.name }}
+          path: |
+            out/art/${{ matrix.job.name }}
+            out-eci.log
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
