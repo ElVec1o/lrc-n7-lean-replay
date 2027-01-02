@@ -1,0 +1,7 @@
+# id	workflow	inputs (k=v;k=v)	slots	status(pending|dispatched|done|FAILED|hold)	run_id	after(id or -)	note
+r001	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:1:1;base_run=53186794943;rv_run=53186794943;maxpar=12	12	pending	-	-	12 jobs, planned max 3.0 h, expected 30.2 slot-h, 7414914 nodes
+r002	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:2:1;base_run=53186794943;rv_run=53186794943;maxpar=12	12	pending	-	r001	12 jobs, planned max 3.0 h, expected 30.2 slot-h, 7830227 nodes
+r003	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:3:1;base_run=53186794943;rv_run=53186794943;maxpar=12	12	pending	-	r002	12 jobs, planned max 3.0 h, expected 30.2 slot-h, 7162162 nodes
+r004	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:4:1;base_run=53186794943;rv_run=53186794943;maxpar=12	12	pending	-	r003	12 jobs, planned max 3.0 h, expected 30.2 slot-h, 6660522 nodes
+r005	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:5:1;base_run=53186794943;rv_run=53186794943;maxpar=12	12	pending	-	r004	12 jobs, planned max 3.0 h, expected 30.1 slot-h, 5192630 nodes
+r006	replay-st7r-recipe.yml	cells=prod:data/st7r/plan/jobs.tsv:6:1;base_run=53186794943;rv_run=53186794943;maxpar=3	3	pending	-	r005	3 jobs, planned max 3.0 h, expected 5.2 slot-h, 287198 nodes

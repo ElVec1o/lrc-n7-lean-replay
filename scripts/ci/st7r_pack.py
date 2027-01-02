@@ -20,7 +20,7 @@ ap.add_argument('--scenario', default='none'); ap.add_argument('--soft', type=fl
 ap.add_argument('--safety', type=float, default=1.2); ap.add_argument('--overhead', type=float, default=420); ap.add_argument('--wave', type=int, default=12)
 ap.add_argument('--leaf-fixed', type=float, default=64); ap.add_argument('--leaf-ms', type=float, default=11.8); ap.add_argument('--split-ms', type=float, default=28.0)
 ap.add_argument('--eng-ms', type=float, default=0.8); ap.add_argument('--eng-bad-ms', type=float, default=9.4); ap.add_argument('--queue-prefix', default='r')
-ap.add_argument('--chain-run', default='CHAIN_RUN'); ap.add_argument('--workflow', default='replay-st7r-recipe.yml'); ap.add_argument('--plan-path', default='data/st7r/plan/jobs.tsv'); ap.add_argument('--neg-every', type=int, default=1); ap.add_argument('--uniform-ms', type=float, default=0.0,
+ap.add_argument('--no-seed', action='store_true'); ap.add_argument('--chain-run', default='CHAIN_RUN'); ap.add_argument('--workflow', default='replay-st7r-recipe.yml'); ap.add_argument('--plan-path', default='data/st7r/plan/jobs.tsv'); ap.add_argument('--neg-every', type=int, default=1); ap.add_argument('--uniform-ms', type=float, default=0.0,
                 help='if >0: cost = uniform_ms*n for every item (the lead\'s headline model, for comparison)')
 a = ap.parse_args()
 SC = {'low': (4.5e8, 229), 'central': (6.49e8, 330), 'high': (1.10e9, 556)}
@@ -32,7 +32,7 @@ for l in open(a.items).read().split('\n')[1:]:
     cls = t[4] if t[5] == 'counted' else 'leaf'   # unprocessed known items are costed as leaves (their own nodes, estimated)
     n = int(t[6]) if t[5] == 'counted' else int(t[7])
     items.append(dict(id=t[0], cls=cls, n=n, bad=int(t[9]) != 0, syn=0, done=t[14] == 'yes'))
-items.append(dict(id='seed', cls='split', n=20000, bad=False, syn=0, done=False))
+if not a.no_seed: items.append(dict(id='seed', cls='split', n=20000, bad=False, syn=0, done=False))
 known_nodes = sum(i['n'] for i in items if i['cls'] in ('leaf', 'split'))
 known_splits = sum(1 for i in items if i['cls'] == 'split')
 synth_note = 'none'

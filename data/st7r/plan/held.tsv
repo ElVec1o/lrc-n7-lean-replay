@@ -1,0 +1,92 @@
+id	nodes	reason
+52e05f41781914fb	405991	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+e10ca33d362130c4	514817	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+3885732bf79d2caa	409914	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+5e4164f86b69ca59	518008	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+8d8d345a694b5558	722698	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+57e0b19ae8ddf8c3	866796	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+42432076e62a8e5f	668849	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+e02558ec091558ec	755600	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+2f783d2a84ed69e8	492330	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+56f829974ea9b5db	482301	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+4397b60dee17c5a1	961804	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+235c42ae210cd6d5	439102	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f8fe70bc80309f10	430605	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+251bbd8949589185	471101	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+d71955fac7548a4b	426447	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+edbae9c8edfd66b6	809447	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+aa8d6f39c99e62ef	642323	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+a095cf6bb4a597be	552563	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+de790d12fc8a712a	445507	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+3812947ce3f8b207	987276	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+2b4060a1397ec180	597418	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+1101b056a070ca70	583332	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+ef091dad9ab4a448	509179	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f44630a6f8c17e3e	467287	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+c5947aea7ff6fd67	884531	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+4ac78e9d65d04c1b	580014	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+3e36ba3b56b362be	693898	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+c6ba21073303d47a	640265	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+2f27faf826ec4abb	547722	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+a1fdfc69ced8dac9	485861	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+c7986cd046d7075f	630089	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+a258bc471168077f	212159	local_engine:NO:cert-mode memory runaway (>4GB in 55 
+6e9015f3e17707c6	458500	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+0b82b01082355d27	674604	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+b24694a508987691	439317	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+a4f7638142532812	882142	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+cc5146cb0a52f1e8	792219	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+8edca449954e51a1	497091	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+1296a8cb31b3f52d	585718	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+7dfd6dd559c73f5a	863386	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+84d4bd75a175e67e	701205	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+9d007445d13a0089	443316	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+5c8cb31e285c83e1	625255	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+3fb963bad8d72a3c	417420	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+58570e96aed6be4f	435710	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+713c756710e73e54	558023	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+26d3606473eb4257	689413	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+91af1f498898edca	632562	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+bcd35ee1c5fd366b	991506	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+5ac010b94a785fd5	469818	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+0feefc4291a77d8e	494976	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+64f4b948fddc0055	848394	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+d8fcd63b486099bd	942035	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+6151fd93c1bd2df6	511816	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+108947dbab7332fc	652403	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+e804bf4500556c05	440654	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+97907b4d67260375	540513	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+28506529158eb23e	707792	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+5b7008f3c9568200	769884	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+68954e2a9d87904d	514340	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f50a977919062303	498781	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+9138218a3d3f324e	701596	local_engine:HARD:701,727 nodes cert 1,390 n/s, 9 UNR
+2f8b82971207dcc4	724715	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+b73d0e95bffda7f4	655190	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+40d493dc17c281d5	505114	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+0f31f7c6d2c401cb	416482	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+235b51db682cf645	527387	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+9288802c0b022b53	696860	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f0c7c941c796f1f0	848242	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f25d7f7f8e775361	732207	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f78be140d2a593c9	554923	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+a83e826ebf02f0dd	407238	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+48b419efae1e1dc7	552411	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+6234c1421081e376	681779	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+9fd8fca860c4ddcb	941158	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+0132e7550014a447	784031	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f510d81669423ee9	667560	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+da84d1562506d566	575075	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+e592bf37e67eca8b	733988	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+f6d5c19749d3b2dd	410327	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+6e8422c6028d5dbd	540520	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+757f616e32a1c920	780232	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+ba745b722a88afcc	580220	local_engine:HEAVY?(>=400k nodes; peak RSS not record
+7760562ae3c4d7cb	0	unres>0
+356124854308d3e2	0	unres>0
+3352ed53dade533e	4179	unres>0
+1995a206f726b533	108481	unres>0
+cd048e4800d1eb02	102693	unres>0
+ad8fb425a2733319	81773	unres>0
+0dc1a75c5c68aeca	134212	unres>0
+7a3abc0ee6152ccf	597788	local_engine:HEAVY?(>=400k nodes; peak RSS not record

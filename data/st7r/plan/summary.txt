@@ -1,0 +1,8 @@
+scenario none | none
+params soft 10800 hard 17640 safety 1.20 overhead 420 wave 12 leaf_fixed 64 leaf_ms 11.80 split_ms 28.0 eng 0.8/9.4 uniform 0.0
+items 1567 (split items cut into parts: 0), units 1567, nodes 34547653
+jobs 63, waves 6 (<= 12 jobs each), jobs planned above soft cap (single big item): 0
+slot-h expected 156, planned (with safety and overhead) 186, expected wall per job mean 2.48 h max 2.52 h
+wave wall (slowest job, planned): mean 2.99 h; serial waves at 12 slots: 0.6 days of wall (expected), 0.7 days (planned)
+units by kind: {'leaf': 1567}
+nodes by kind: {'leaf': 34547653}
