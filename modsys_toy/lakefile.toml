@@ -1,0 +1,6 @@
+name = "toy"
+defaultTargets = ["Toy"]
+[leanOptions]
+experimental.module = true
+[[lean_lib]]
+name = "Toy"
