@@ -166,9 +166,11 @@ fn mkmod(args: &[String]) {
     let ext_mode = !exts.is_empty();
     // READER MODE `RK:<parmod>` (SPLIT_FAST): mixed reader (WLeafRK0 `chunk_closedRK`): kind-0 witnesses inline with the extension digits and the dominance leaf,
     // kind-2 witnesses inline with the verified kind-2 reader; no dictionary. Par/UL live in the module RHE.<parmod>; external holes as in the dictionary mode.
-    let rk = dm.starts_with("RK:"); let parmod = if rk { dm[3..].to_string() } else { String::new() };
+    let rk2 = dm.starts_with("RK2:"); let rk = dm.starts_with("RK:") || rk2;
+    // CHUNK_COST: reader mode `RK2:<parmod>:<dictmod>`: as RK, but kind-2 witnesses come from the verified dictionary RHDict.<dictmod> (token j+1), ExtAll projections are one lemma `extAll_mem` instead of one theorem per external cell
+    let (parmod, dictmod) = if rk2 { let v: Vec<&str> = dm[4..].split(':').collect(); (v[0].to_string(), v[1].to_string()) } else if rk { (dm[3..].to_string(), String::new()) } else { (String::new(), String::new()) };
     if rk {
-        let ps = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n/-! RK reader: Par of the item ({nr} chunks), header check hdrOKV. -/\nset_option Elab.async false\nset_option linter.all false\nnamespace RHE.{pm}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1\ndef PAR : Par := mkPar {a} {b} {c} {d} {e}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {a} {b} {c} {d} {e} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\ntheorem HDRV : hdrOKV hdrSt7R PAR = true := by decide +kernel\nend RHE.{pm}\n", nr = cs.len(), pm = parmod, a = par0[0], b = par0[1], c = par0[2], d = par0[3], e = par0[4]);
+        let ps = format!("import Mathlib\nimport LRSpectrumFull.Delta5.N7.M1.M1D\nimport LRSpectrumFull.Delta5.N7.M1.RH.RH2\nimport LRSpectrumFull.Delta5.N7.{wl}\n/-! RK reader: Par of the item ({nr} chunks), header check hdrOKV. -/\nset_option Elab.async false\nset_option linter.all false\nnamespace RHE.{pm}\nopen Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1\ndef PAR : Par := mkPar {a} {b} {c} {d} {e}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {a} {b} {c} {d} {e} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\ntheorem HDRV : hdrOKV hdrSt7R PAR = true := by decide +kernel\nend RHE.{pm}\n", nr = cs.len(), pm = parmod, wl = if rk2 { "WLeafRK1" } else { "WLeafRK0" }, a = par0[0], b = par0[1], c = par0[2], d = par0[3], e = par0[4]);
         std::fs::write(format!("{}/{}.lean", std::path::Path::new(out).parent().unwrap().display(), parmod), ps).unwrap();
     }
     if ext_mode && dm == "-" { eprintln!("external holes need the dictionary reader (dm != -)"); std::process::exit(10); }
@@ -199,7 +201,9 @@ fn mkmod(args: &[String]) {
         let mut ea = String::new();
         if big { let l: Vec<String> = exts.iter().map(|e| format!("EXT_{}", nm(&e.key))).collect(); writeln!(defs, "noncomputable def EXTS : List ℕ := [{}]", l.join(", ")).unwrap(); ea = String::from("∀ i, i < EXTS.length → Good PAR (GoalW hdrSt7R) (EXTS.getD i 0)"); }
         else { for (i, c) in conj.iter().enumerate() { if i + 1 < n { ea.push_str(&format!("{} ∧ ", c)); } else { ea.push_str(c); } } }
+        if big && rk2 { writeln!(projs, "theorem extAll_mem (h : ExtAll) {{T : ℕ}} (hT : T ∈ EXTS) : Good PAR (GoalW hdrSt7R) T := by\n  obtain ⟨i, hi, hiT⟩ := List.getElem_of_mem hT\n  have h2 := h i hi\n  rw [List.getD_eq_getElem _ _ hi, hiT] at h2\n  exact h2").unwrap(); }
         for (i, e) in exts.iter().enumerate() {
+            if big && rk2 { break; }
             if big { writeln!(projs, "theorem ext_{} (h : ExtAll) : Good PAR (GoalW hdrSt7R) EXT_{} := h {} (by decide +kernel)", nm(&e.key), nm(&e.key), i).unwrap(); continue; }
             let mut pr = String::from("h"); for _ in 0..i { pr.push_str(".2"); } if i + 1 < n { pr.push_str(".1"); }
             writeln!(projs, "theorem ext_{} (h : ExtAll) : Good PAR (GoalW hdrSt7R) EXT_{} := by\n  unfold ExtAll at h\n  exact {}", nm(&e.key), nm(&e.key), pr).unwrap(); }
@@ -221,9 +225,9 @@ fn mkmod(args: &[String]) {
             let td = if tokdef { format!("tokdef toks{} \"{}\"", n, c.toks.join(" ")) } else { format!("noncomputable def toks{} : List ℕ := [{}]", n, c.toks.iter().map(|t| format!("nat_lit {}", t)).collect::<Vec<_>>().join(", ")) };
             let hs = holes_of[i].iter().map(|h| match h { Hole::Local(h) => format!("{}T0_{}", q(*h), h), Hole::Ext(e) => format!("EXT_{}", nm(&exts[*e].key)) }).collect::<Vec<_>>().join(", ");
             let mut hch = String::from("(fun T hT => by simp at hT)");
-            for h in holes_of[i].iter().rev() { hch = match h { Hole::Local(h) => format!("(List.forall_mem_cons.2 ⟨{}good_{} hC{}, {}⟩)", q(*h), h, hxa, hch), Hole::Ext(e) => format!("(List.forall_mem_cons.2 ⟨ext_{} hX, {}⟩)", nm(&exts[*e].key), hch) }; }
+            for h in holes_of[i].iter().rev() { hch = match h { Hole::Local(h) => format!("(List.forall_mem_cons.2 ⟨{}good_{} hC{}, {}⟩)", q(*h), h, hxa, hch), Hole::Ext(e) => if rk2 && exts.len() > 64 { format!("(List.forall_mem_cons.2 ⟨extAll_mem hX (T := EXT_{}) (by decide +kernel), {}⟩)", nm(&exts[*e].key), hch) } else { format!("(List.forall_mem_cons.2 ⟨ext_{} hX, {}⟩)", nm(&exts[*e].key), hch) } }; }
             if rk {
-                writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL){hxd} : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRK hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr, hxd = hxd).unwrap();
+                writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL){hxd} : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRK{v} hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L {dd}100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr, hxd = hxd, v = if rk2 { "2" } else { "" }, dd = if rk2 { format!("RHDict.{dm}.DICT RHDict.{dm}.DICT_chk ", dm = dictmod) } else { String::new() }).unwrap();
             } else if dm == "-" {
                 writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  chunk_closedRH4 hdrSt7R hdrOK_St7R UL hC PAR PAR_pf PAR_L 100000 toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
             } else {
@@ -245,7 +249,7 @@ namespace RHE.{mn}
 open Delta5.N7acc Delta5.N7acc.Q Delta5.N7acc.M1 {opn}
 {pre}{body}{tail}end RHE.{mn}
 {pa}"#, tk = if tokdef { "import LRSpectrumFull.Delta5.N7.M1.RH.TokDef\n" } else { "" }, dm = dm, mn = mname(k), nch = nch, tot = tot, nd = nd, nch_all = cs.len(), nodes = nodes, lint = if lint0 { "set_option linter.all false" } else { "" }, body = body, tail = tail, pa = pa, imps = imps,
-          imp = if rk { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n", parmod) } else if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if rk { if ext_mode { format!("RHE.{} RHE.{}", parmod, xname) } else { format!("RHE.{}", parmod) } } else if dm == "-" { String::new() } else if ext_mode { format!("RHDict.{} RHE.{}", dm, xname) } else { format!("RHDict.{}", dm) },
+          imp = if rk2 { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRK1\nimport RHDict.{}\n", parmod, dictmod) } else if rk { format!("import RHE.{}\nimport LRSpectrumFull.Delta5.N7.WLeafRK0\n", parmod) } else if dm == "-" { String::new() } else { format!("import RHDict.{}\n", dm) }, opn = if rk { if ext_mode { format!("RHE.{} RHE.{}", parmod, xname) } else { format!("RHE.{}", parmod) } } else if dm == "-" { String::new() } else if ext_mode { format!("RHDict.{} RHE.{}", dm, xname) } else { format!("RHDict.{}", dm) },
           pre = if rk { String::new() } else if dm == "-" { format!("def PAR : Par := mkPar {} {} {} {} {}\ndef UL : List ℕ := [0, 1, 2, 3, 4, 5, 6]\ntheorem PAR_pf : PF PAR := pf_mk {} {} {} {} {} (by decide +kernel)\ntheorem PAR_L : PAR.L = hdrSt7R.nv + 1 := by decide +kernel\n\n", par0[0], par0[1], par0[2], par0[3], par0[4], par0[0], par0[1], par0[2], par0[3], par0[4]) } else { String::new() });
         let path = if split == usize::MAX { out.to_string() } else { format!("{}/{}.lean", outdir.display(), mname(k)) };
         std::fs::write(&path, s).unwrap(); mods.push(mname(k));

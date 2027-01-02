@@ -809,6 +809,8 @@ static HOLESEQ: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
 static RENONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static DICTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// CHUNK_COST: dictk2=1 (with dict=): only kind-2 witnesses (wt[0] != 0) go through the dictionary, emitted as token j+1; kind-0 witnesses stay inline (first token 0)
+static DICTK2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SALTSEEN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 static SALTDUPDONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MBX: Mutex<Option<String>> = Mutex::new(None);
@@ -1140,7 +1142,7 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                 for &u in &wt[4..] { let v = 4 * (sc * (u + 1) + sc + 1 + sc * j); if v > need { need = v; } }
                 WITNEED.fetch_max(need.min(u64::MAX as i128) as u64, std::sync::atomic::Ordering::Relaxed);
             }
-            if emit { toks.push(1); if DICTON.load(std::sync::atomic::Ordering::Relaxed) { let j = dict_index(&wt); toks.push(j as i128); } else { toks.extend(wt.iter()); } }
+            if emit { toks.push(1); if DICTON.load(std::sync::atomic::Ordering::Relaxed) && (!DICTK2.load(std::sync::atomic::Ordering::Relaxed) || wt[0] != 0) { let j = dict_index(&wt); toks.push(j as i128 + if DICTK2.load(std::sync::atomic::Ordering::Relaxed) { 1 } else { 0 }); } else { toks.extend(wt.iter()); } }
             let base = rows.len(); let mut cuts: Vec<usize> = Vec::new(); let mut lastrow: Option<F> = None;
             loop {
                 let tag2 = rd.u8()?;
@@ -1511,6 +1513,7 @@ fn main() {
     let dictdir = get("dict");
     if dictdir.is_some() {
         if PARFIX.lock().unwrap().is_none() && get("fused").is_none() { eprintln!("dict= requires par=W,L,BE,MB,IB (one Par per dictionary scope); run once with nowrite=1 to get PARMAX"); std::process::exit(2); }
+        if get("dictk2").is_some() { DICTK2.store(true, std::sync::atomic::Ordering::Relaxed); }
         DICTON.store(true, std::sync::atomic::Ordering::Relaxed); *DICT.lock().unwrap() = Some(DictSt { map: HashMap::new(), order: vec![], uses: 0, nodes_at: vec![] });
     }
     if let Some(ids) = get("cellof") {
