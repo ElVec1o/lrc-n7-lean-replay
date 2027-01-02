@@ -283,7 +283,7 @@ jobs:
             exit "${PIPESTATUS[0]}"
           fi
           if [ -n "${{ matrix.job.ids }}" ]; then   # production job: a list of items
-            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_prod_job.sh "${{ matrix.job.name }}" "${{ matrix.job.ids }}" "${{ matrix.job.w }}" "${{ matrix.job.negfirst }}" 2>&1 | tee out-job.log
+            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_prod_job_pool.sh "${{ matrix.job.name }}" "${{ matrix.job.ids }}" "${{ matrix.job.w }}" "${{ matrix.job.negfirst }}" 2>&1 | tee out-job.log
             exit "${PIPESTATUS[0]}"
           fi
           /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_job2.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
