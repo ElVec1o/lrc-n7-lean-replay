@@ -3,7 +3,7 @@
 """eci_ingest_census.py OUTDIR MAC_DONE_LOG ARTDIR... : merge census artifacts (each ARTDIR = one downloaded cen-<shard> artifact) into
   OUTDIR/done_ci.log   all CI rows, OPEN_LEAVES done.log format (id status nodes leaves lps ncert cok cfail unproved bad unres sbytes cdmax hash secs nchildren)
   OUTDIR/done_all.log  Mac rows (MAC_DONE_LOG) + CI rows of ids the Mac did not count;  OUTDIR/queue_new.log  ids queued by the CI runs (children)
-  OUTDIR/compare.txt   ids present in both: columns 2..14 and 16 must be equal (column 15 = seconds differs)
+  OUTDIR/compare.txt   ids present in both: columns 2..4, 6..14 and 16 must be equal; column 5 (LP solve counter, a performance counter: the Mac binary has an LP shortcut) and column 15 (seconds) are reported, not compared
 Checks: a row has 16 fields, status done|split, a split has exactly 1,000,000 nodes, a done item fewer; an id in two shards must agree; per shard `missing` = queue ids without a row (0 = shard complete).
 Exit 1 on any conflict or malformed row.  Python glue, bounded (files of a few MB)."""
 import sys, os, glob
@@ -13,6 +13,7 @@ macrows = {}; order = []
 for l in open(mac):
     f = l.split()
     if len(f) == 16 and f[0] != 'seed' and f[0] not in macrows: macrows[f[0]] = f; order.append(f[0])
+def key(r): return r[:4] + r[5:14] + r[15:]
 ci = {}; err = 0; shard_lines = []; qnew = []
 for a in arts:
     d = a
@@ -35,14 +36,17 @@ for a in arts:
     for q in ql: qnew.append(q)
 with open(out + '/done_ci.log', 'w') as f:
     for k, v in ci.items(): f.write(' '.join(v) + '\n')
-eq = dif = 0; diffs = []
+eq = dif = lpd = 0; diffs = []
+def key(r): return r[:4] + r[5:14] + r[15:]
 for k, v in ci.items():
     if k in macrows:
         m = macrows[k]
-        if m[:14] + m[15:] == v[:14] + v[15:]: eq += 1
+        if key(m) == key(v):
+            eq += 1
+            if m[4] != v[4]: lpd += 1
         else: dif += 1; diffs.append((k, m[:6], v[:6]))
 with open(out + '/compare.txt', 'w') as f:
-    f.write('overlap ids %d equal %d different %d\n' % (eq + dif, eq, dif))
+    f.write('overlap ids %d equal %d different %d (of the equal ones %d differ in the LP counter, column 5)\n' % (eq + dif, eq, dif, lpd))
     for d in diffs: f.write('DIFF %s mac %s ci %s\n' % d)
 with open(out + '/done_all.log', 'w') as f:
     for k in order: f.write(' '.join(macrows[k]) + '\n')

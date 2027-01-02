@@ -3,7 +3,7 @@
 """eci_census_plan.py ITEMS_TSV DONE_LOG QUEUE_LOG OUT_TSV : write data/st7r/engineci/census_plan.tsv (columns shard thr wall_s ceil_mb tmo_s est_h ids).
 ITEMS_TSV = ST7R_PROD/plan/items.tsv (status `unprocessed` rows carry est_basis and nodes_est), DONE_LOG/QUEUE_LOG = OPEN_LEAVES/work/census/{done.log,queue.log}.
 Shards: `test30` (20 overlap items already counted on the Mac + 10 unprocessed, for the byte-identity test), `blocker` (c416b8b88292ffc1 alone, thr 1), `bad01..` (bad family kids of ae3dbfb7 and 4395636b, thr 2),
-`norm01..` (the other unprocessed items, thr 3).  Shard cost model: normal 0.78 ms/node, bad family 9.4 ms/node (ST7R_PROD REPORT); target 2.5 h of engine time per thread.
+`norm01..` (the other unprocessed items, thr 2: the f64 engine needs about 6 KB of memory per node of the item being searched, 5.7 GB near the 1e6 budget, so 3 threads can reach 17 GB).  Shard cost model: normal 0.78 ms/node, bad family 9.4 ms/node (ST7R_PROD REPORT); target 2.5 h of engine time per thread.
 Shards are independent (item ids are content hashes, a child that already exists as an item file is never re-queued), so any shard can be run, resumed or skipped on its own."""
 import sys, random
 items, done, queue, out = sys.argv[1:5]
@@ -28,10 +28,10 @@ dn = [(k, v) for k, v in donerows.items() if v[1] == 'done' and 100 <= int(v[2])
 badov = [k for k, v in dn if int(v[9]) > 0]; norov = [k for k, v in dn if int(v[9]) == 0]
 ov = random.sample(badov, min(6, len(badov))) + random.sample(norov, 14)
 u_norm = random.sample([r[0] for r in norm], 6); u_bad = random.sample([r[0] for r in bad], 4)
-out_rows.append(('test30', 3, ov + u_norm + u_bad, 0.0, 1200, 2400))
+out_rows.append(('test30', 3, ov + u_norm + u_bad, 0.0, 1200, 2400))   # thr 3 was the test setting: 3 items of up to 6 GB each killed the runner guard at 14 GB; production shards use thr 2
 out_rows.append(('blocker', 1, [BLOCK], 0.0, 14400, 20400))
-for n, thr, ids, c in pack(bad, 'bad', 2, 2 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 10800, 20400))
-for n, thr, ids, c in pack(norm, 'norm', 3, 3 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 10800, 20400))
+for n, thr, ids, c in pack(bad, 'bad', 2, 2 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 7200, 20400))
+for n, thr, ids, c in pack(norm, 'norm', 2, 2 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 7200, 20400))
 with open(out, 'w') as f:
     f.write('shard\tthr\twall_s\tceil_mb\ttmo_s\test_h\tids\n')
     for n, thr, ids, c, wall, tmo in out_rows:
