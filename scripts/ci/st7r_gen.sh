@@ -13,8 +13,9 @@ cp data/st7r/hdr.txt "$D/hdr.txt"; echo 1 > "$D/seed.done"; cp "data/st7r/items/
 M4="4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0"; P5="5,1:0,2:0,3:0,5:0;5,1:0,2:0,4:0,5:0;5,2:0,3:0,4:0,5:0"
 OPT="score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0"
 S7=1:0,2:0,3:0,4:0,5:-2,6:-4,1:1,2:1,3:1,2:-1,3:-1,4:-1,7:-6
+XTRA=$(awk -F'\t' -v id="$ID" '$1==id{print $2}' data/st7r/engineci/extra.tsv 2>/dev/null | head -1)   # per-item extra engine options (ENGINE_CI: dcap=N for a258bc47); empty for every other item
 t0=$(date +%s)
-"$ENG" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$D" thr=1 stop=0 cert=1 qb=1000000 wall=1e12 > "$D/engine.out" 2> "$D/engine.err"
+"$ENG" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$D" thr=1 stop=0 cert=1 qb=1000000 wall=1e12 $XTRA > "$D/engine.out" 2> "$D/engine.err"
 rc=$?; t1=$(date +%s)
 [ "$rc" = 0 ] || { echo "ENGINE rc=$rc for $ID"; tail -3 "$D/engine.err"; exit 2; }
 L=$(awk -v id="$ID" '$1==id' "$D/done.log" | head -1)

@@ -19,6 +19,8 @@ static CCL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static CTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(4);
 static CBASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100000);
 static SAMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// dcap=N (default 0 = off): a search node deeper than N is written as an UNRES cell (kind 5) and not expanded.  Only for items whose cert-mode search never terminates (a258bc47: one chain, 1 MB of memory per level); the resfix pass closes such cells.
+static DCAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static IL: std::sync::OnceLock<Vec<(usize, Vec<(i64, i64)>)>> = std::sync::OnceLock::new();
 fn nlists() -> usize { IL.get().map(|v| v.len()).unwrap_or(0) }
 fn clist(lid: usize) -> (usize, Vec<(i64, i64)>) { if let Some(v) = IL.get() { if lid < v.len() { return v[lid].clone(); } } (99, Vec::new()) }
@@ -526,6 +528,7 @@ impl Eng {
         if self.over() { if qrest(self) { self.emit_item(); } return; }
         self.nodes += 1;
         if depth > self.maxdepth { self.maxdepth = depth; }
+        { let dc = DCAP.load(std::sync::atomic::Ordering::Relaxed); if dc > 0 && depth as u64 > dc { self.unres += 1; self.wr_unres(5); return; } }
         let c = lp.y; let nv = self.nv;
         self.tol = (1e-7 * c[nv]).max(1e-14).min(1e-9); if c[nv] < 1e-12 { self.tiny += 1; }
         if c[nv] < self.rmin { self.unres += 1; if self.first_unres.is_none() { self.first_unres = Some(self.point(&c)); } self.wr_unres(1); return; }
@@ -803,6 +806,7 @@ fn main() {
     let cfg = parse_cfg(&args);
     let rf = get("resfix", ""); if !rf.is_empty() { let ids: Vec<u64> = rf.split(',').filter(|x| !x.is_empty()).map(|x| u64::from_str_radix(x, 16).unwrap()).collect(); resfix(&cfg, &get("dir", ""), &ids); return; }
     SAMP.store(get("samp","0").parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
+    DCAP.store(get("dcap","0").parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
     CCL.store(get("ccl","0").parse().unwrap(), std::sync::atomic::Ordering::Relaxed); CTRY.store(get("ctry","4").parse().unwrap(), std::sync::atomic::Ordering::Relaxed); CBASE.store(get("cbase","100000").parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
     let gd = get("geom", ""); if !gd.is_empty() { geom(&cfg, &gd); return; }
     let out = get("out", "");

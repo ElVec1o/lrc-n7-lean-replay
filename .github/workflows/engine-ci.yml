@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# engine-ci: the exact St7R engine (rust/n6c9d) on hosted runners (4 vCPU, 16 GB, 355 min), two modes, manual dispatch only.
+#   cells=census:...  f64 census of the unprocessed items (OPEN_LEAVES queue), result = artifact cen-<shard> (done.log in OPEN_LEAVES format, queue additions, new item files, summary.tsv);
+#                     resume an earlier run with resume_run=<run id> (same shard names).
+#   cells=piece:ID,.. cert-mode piece per item (UNRES cells closed by the resfix pass of the same engine build), result = artifact eci-piece-<id> (piece xz + gen.txt + result.tsv);
+#                     the replay workflow replay-st7r-recipe.yml takes them through its input gen_run.
+# Account cap: at most 18 of our jobs at once (scripts/ci/ci_cap.py); maxpar bounds the matrix.  Nothing generated is committed.
+name: engine-ci
+on:
+  workflow_dispatch:
+    inputs:
+      cells:
+        description: "census:all | census:NAME,.. | census:@FILE | piece:ID,.. | piece:@FILE"
+        type: string
+        required: true
+      maxpar:
+        description: "concurrent jobs (matrix max-parallel)"
+        type: string
+        default: "3"
+      resume_run:
+        description: "census only: run id holding cen-<shard> artifacts of an earlier run (blank: start the shards from their roots)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.m.outputs.jobs }}
+      n: ${{ steps.m.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          SEL: ${{ inputs.cells }}
+        run: python3 -I scripts/ci/eci_plan.py "$SEL" | tee -a "$GITHUB_OUTPUT"
+
+  engine:
+    needs: plan
+    runs-on: ubuntu-24.04
+    name: ${{ matrix.job.mode }} ${{ matrix.job.name }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.maxpar) }}
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the engine
+        run: (cd rust/n6c9d && cargo build --release 2>&1 | tail -2)
+      - name: download the resume state
+        if: ${{ inputs.resume_run != '' && matrix.job.mode == 'census' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: cen-${{ matrix.job.name }}
+          path: out/resume/${{ matrix.job.name }}
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: run the engine job
+        timeout-minutes: 340
+        env:
+          MODE: ${{ matrix.job.mode }}
+          NAME: ${{ matrix.job.name }}
+          CEIL_MB: ${{ matrix.job.ceil }}
+        shell: bash
+        run: |
+          if [ "$MODE" = census ]; then export RESUME_DIR="$PWD/out/resume"; fi
+          bash scripts/ci/eci_job.sh "$MODE" "$NAME" 2>&1 | tee out-eci.log
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.job.mode == 'census' }}
+        with:
+          name: cen-${{ matrix.job.name }}
+          path: |
+            out/cen/${{ matrix.job.name }}/done.log
+            out/cen/${{ matrix.job.name }}/queue.log
+            out/cen/${{ matrix.job.name }}/bad.txt
+            out/cen/${{ matrix.job.name }}/items-new.tar.xz
+            out/cen/${{ matrix.job.name }}/summary.tsv
+            out/cen/${{ matrix.job.name }}/guard.log
+            out/cen/${{ matrix.job.name }}/engine.err
+            out-eci.log
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.job.mode == 'piece' }}
+        with:
+          name: eci-piece-${{ matrix.job.name }}
+          path: |
+            out/art/${{ matrix.job.name }}
+            out-eci.log
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14

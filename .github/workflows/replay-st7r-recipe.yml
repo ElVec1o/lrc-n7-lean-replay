@@ -23,6 +23,10 @@ on:
         description: "run id holding the st7rrv artifact (compiled RV chain); blank: build it in this run when an rv cell is selected"
         type: string
         default: ""
+      gen_run:
+        description: "engine-ci run id holding eci-piece-<id> artifacts: the production job takes the pieces from there instead of regenerating them (blank: regenerate in the job)"
+        type: string
+        default: ""
       base_run:
         description: "run id holding the st7rbase artifact (blank: build the base in this run)"
         type: string
@@ -245,6 +249,8 @@ jobs:
           ASYNC: ${{ matrix.job.as }}
           MAXN: ${{ matrix.job.mn }}
           LEANFL: ${{ matrix.job.lf }}
+          GEN_RUN: ${{ inputs.gen_run }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"

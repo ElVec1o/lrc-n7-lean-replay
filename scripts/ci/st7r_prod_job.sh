@@ -7,7 +7,7 @@
 # Per item:  st7r_gen.sh (exact engine, cert mode) -> digest check against data/st7r/digests.tsv when a row exists -> st7r_job2.sh (fused conversion, RD reader, Lean kernel check, axioms, statement gate
 #            modulo the T0 literals, rd_fallback report, optional reference STMTREF) -> generated source and oleans of the item are deleted (disk).
 # Items of the split kind (kind-2 witnesses, UNRES cells) are NOT handled here (need the kind-2 converter, D3 salt fix and the indexed ExtAll form: see REPORT): the engine row tells (unres>0 => exit 3 => row SKIP_UNRES).
-# Env: WORKERS (arg 3), READER (rd), FUSED (1), MAXN (200), SPLITN (40), ENGINE, STMTREF (default data/st7r/stmtref.tsv), RD_FALLBACK_FATAL (0), KEEP (1 = keep generated files).
+# Env: GEN_RUN (run id of an engine-ci run whose artifacts eci-piece-<id> carry the pieces: the engine step is skipped, the sha16 must equal gen.txt), WORKERS (arg 3), READER (rd), FUSED (1), MAXN (200), SPLITN (40), ENGINE, STMTREF (default data/st7r/stmtref.tsv), RD_FALLBACK_FATAL (0), KEEP (1 = keep generated files).
 set -uo pipefail
 JOB="$1"; IDS="$2"; WORKERS="${3:-3}"; NEG="${4:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
@@ -37,6 +37,15 @@ cleanup() {  # delete generated sources, oleans, logs of ONE item (tag = first 8
   rm -f .lake/build/lib/lean/RHE/E_${T}_* .lake/build/lib/lean/RHE/X_${T}.* .lake/build/lib/lean/RHE/P_${T}.* .lake/build/lib/lean/RHDict/D_${T}.* out/logs/RHE.E_${T}_*.log out/time-RHE.E_${T}_*.txt
   rm -rf "out/gen/$1/pieces" "out/st7r/$1/x" "out/st7r/$1/it"
 }
+pregen() {  # pregen ID : fetch the piece of item ID made by engine-ci (artifact eci-piece-ID of run $GEN_RUN) into out/gen/ID; 0 = usable (sha16 of the unpacked piece equals gen.txt column 10)
+  local id="$1" D="out/pregen/$1" G="out/gen/$1" A ps
+  [ -n "${GEN_RUN:-}" ] || return 1
+  mkdir -p "$D"; gh run download "$GEN_RUN" -R "${GITHUB_REPOSITORY:-ElVec1o/lrc-n7-lean-replay}" -n "eci-piece-$id" -D "$D" > "$D.log" 2>&1 || return 1
+  A=$(find "$D" -type d -path "*out/art/$id" | head -1); [ -n "$A" ] && [ -f "$A/pieces/$id.bin.xz" ] && [ -f "$A/gen.txt" ] || return 1
+  mkdir -p "$G/items" "$G/pieces"; cp "$A/gen.txt" "$A/done.log" "$A/queue.log" "$A/hdr.txt" "$A/seed.done" "$G/"; cp "$A/items/$id.item" "$G/items/"; xz -dc "$A/pieces/$id.bin.xz" > "$G/pieces/$id.bin"
+  ps=$(sha256sum "$G/pieces/$id.bin" | cut -c1-16); [ "$ps" = "$(cut -f10 "$G/gen.txt")" ] || return 1
+  rm -rf "$D"; return 0
+}
 if [ "$NEG" = 1 ]; then   # negative control: must FAIL at a `by decide +kernel` line of the last chunk module (st7r_job2.sh NEG=1 prints 'ST7R NEG ... OK')
   NID=adc8c48c3215215c
   if CELL="${JOB}_neg" bash "$JOB2" "$NID" "$WORKERS" 1 > "$P/neg.log" 2>&1 && grep -q "ST7R NEG $NID OK" "$P/neg.log"; then row "$NID" NEG_OK "negative control failed in the last module at a decide +kernel line"
@@ -49,7 +58,8 @@ for id in $LIST; do
   N=$((N+1))
   case "$id" in *#*) row "$id" SKIP_PART "split-cut part: converter feature not implemented"; continue;; esac
   echo "=== $JOB item $N $id $(date -u +%T)"
-  bash scripts/ci/st7r_gen.sh "$id" "out/gen/$id" "$ENGINE" > "$P/gen_$id.log" 2>&1; g=$?
+  if pregen "$id"; then echo "PREGEN $id from run $GEN_RUN" > "$P/gen_$id.log"; g=0
+  else [ -n "${GEN_RUN:-}" ] && echo "PREGEN_MISS $id: regenerating in the job"; bash scripts/ci/st7r_gen.sh "$id" "out/gen/$id" "$ENGINE" > "$P/gen_$id.log" 2>&1; g=$?; fi
   if [ "$g" = 3 ]; then row "$id" SKIP_UNRES "engine reports UNRES cells: needs resfix engine and the K2 path"; cleanup "$id"; continue; fi
   if [ "$g" != 0 ]; then row "$id" FAIL_GEN "engine or item not clean (exit $g)"; tail -3 "$P/gen_$id.log"; FAILS=$((FAILS+1)); cleanup "$id"; continue; fi
   DG=$(cut -f10 "out/gen/$id/gen.txt")
