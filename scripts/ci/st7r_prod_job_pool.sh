@@ -99,7 +99,7 @@ for id in $LIST; do
   elif [ "$READER" = kc2 ] && [ "${KC2_FALLBACK_RD:-1}" = 1 ]; then
     # KC2_PIPE: MIXED READERS.  The KC2 checker has a fixed Par and a restricted leaf/cut vocabulary; an item whose converter errors are ALL of the kinds `lane overflow` / `kc2 unsupported` is re-prepared with the RD reader in the same job
     # (same engine output, same item theorem; the statement gate is reader independent: stmt_mod16/cells16 modulo the T0 literals).  The kc2 attempt log is kept as keep/<id>/kc2_attempt.log.
-    NERR0=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NKC0=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS|kind != 0 witness)' "out/st7r/$id/conv.log" 2>/dev/null)
+    NERR0=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NKC0=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS|kc2 hole tables do not match|kind != 0 witness)' "out/st7r/$id/conv.log" 2>/dev/null)
     if [ "${NERR0:-0}" -gt 0 ] && [ "$NERR0" = "$NKC0" ]; then   # KC2-type errors and/or kind-2 (rd decides: kind-2 items end as SKIP_KIND2 there, as before)
       mkdir -p "$P/keep/$id"; { echo "kc2 attempt: $NKC0 chunk errors"; grep '^ERROR' "out/st7r/$id/conv.log" | sort | uniq -c | sort -rn | head -5; tail -c 1500 "$P/item_$id.log"; } > "$P/keep/$id/kc2_attempt.log"
       echo "rd" > "$Q/reader_$id"; echo "=== $id: KC2 cannot take the item ($NKC0 errors), falling back to READER=rd"
@@ -113,7 +113,7 @@ for id in $LIST; do
     NERR=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NK2=$(grep -c '^ERROR.*kind != 0 witness' "out/st7r/$id/conv.log" 2>/dev/null)
     NKC=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS)' "out/st7r/$id/conv.log" 2>/dev/null)   # KC2_PIPE: constructs outside the KC2 checker (leaf flags other than the dominance leaf, tag 5/11) and lanes wider than Par 88 13 12 54 7
     if [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$NK2" ]; then row "$id" SKIP_KIND2 "converter: kind != 0 witness not supported by the lemma leaf ($NK2 chunk errors); held, needs the kind-2 converter"
-    elif [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS|kind != 0 witness)' "out/st7r/$id/conv.log" 2>/dev/null)" ] && [ "$READER" = kc2 ]; then row "$id" SKIP_KC2 "converter: $NKC chunk errors outside the KC2 checker (kc2 unsupported / lane overflow) and $NK2 kind-2; held, rerun with READER=rd"
+    elif [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS|kc2 hole tables do not match|kind != 0 witness)' "out/st7r/$id/conv.log" 2>/dev/null)" ] && [ "$READER" = kc2 ]; then row "$id" SKIP_KC2 "converter: $NKC chunk errors outside the KC2 checker (kc2 unsupported / lane overflow) and $NK2 kind-2; held, rerun with READER=rd"
     else row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; fi
     cleanup "$id"; fi
 done
