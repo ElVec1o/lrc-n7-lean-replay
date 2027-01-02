@@ -37,18 +37,20 @@ for r in rows:
     it = r['item']; st = r['status']
     if st in ('NEG_OK', 'NEG_BAD'): continue
     stat[st] += 1
-    if st != 'PASS': led.append((it, r['run'], r['job'], st, '-', '-', '-', '-', '-', r.get('stmt_mod16', '-'), r.get('cells16', '-'), '-', '-', r.get('rd_fallback', '-'), '-', '-', r.get('host', '-'))); continue
-    n = int(r['nodes']); e = exp.get(it, (None,))[0]
-    nok = 'new' if e is None else ('yes' if abs(n - e) <= max(5, e // 10000) else 'NO')
-    dok = 'none' if it not in dig else ('yes' if dig[it][0] == r['piece_sha16'] else 'NO')
+    if st != 'PASS': led.append((it, r['run'], r['job'], st, '-', '-', '-', '-', '-', r.get('stmt_mod16', '-'), r.get('cells16', '-'), '-', '-', r.get('rd_fallback', '-'), '-', '-', r.get('host', '-'), r.get('engine', 'prod'))); continue
+    n = int(r['nodes']); e = exp.get(it, (None,))[0]; eng = r.get('engine', 'prod') or 'prod'   # REUSE_PIPE: engine mode column (older results have none = prod)
+    if eng == 'reuse': nok = 'reuse'; dok = 'none'   # reuse tree: fewer nodes than the f64 production count by design (checked inside st7r_gen.sh against the DP count), piece digest differs from the production digest
+    else:
+        nok = 'new' if e is None else ('yes' if abs(n - e) <= max(5, e // 10000) else 'NO')
+        dok = 'none' if it not in dig else ('yes' if dig[it][0] == r['piece_sha16'] else 'NO')
     sok = 'none' if it not in sref else ('yes' if sref[it][0] == r['stmt_mod16'] and sref[it][1] == r['cells16'] else 'NO')
     axs = set(x for x in r['axioms'].replace(',', ';').split(';') if x.strip()); aok = 'yes' if axs and axs <= OK else 'NO'
     good = nok != 'NO' and dok != 'NO' and sok != 'NO' and aok == 'yes'
-    led.append((it, r['run'], r['job'], 'GREEN' if good else 'BAD', n, e if e is not None else '-', nok, r['piece_sha16'], dok, r['stmt_mod16'], r['cells16'], sok, aok, r['rd_fallback'], r['kernel_ms'], r['job_wall_s'], r['host']))
-    if good: greens[it].append((n, r['stmt_mod16'], r['cells16']))
-conf = [it for it, g in greens.items() if len(set(g)) > 1]
+    led.append((it, r['run'], r['job'], 'GREEN' if good else 'BAD', n, e if e is not None else '-', nok, r['piece_sha16'], dok, r['stmt_mod16'], r['cells16'], sok, aok, r['rd_fallback'], r['kernel_ms'], r['job_wall_s'], r['host'], eng))
+    if good: greens[it].append((n, r['stmt_mod16'], r['cells16'], eng))
+conf = [it for it, g in greens.items() if len(set((x[1], x[2]) for x in g)) > 1 or len(set((x[3], x[0]) for x in g)) > len(set(x[3] for x in g))]   # same statement always; same node count within one engine mode
 with open(os.path.join(out, 'ledger.tsv'), 'w') as o:
-    o.write('item\trun\tjob\tstatus\tnodes\texpected\tnodes_ok\tpiece_sha16\tdigest_ok\tstmt_mod16\tcells16\tstmt_ref_ok\taxioms_ok\trd_fallback\tkernel_ms\tjob_wall_s\thost\n')
+    o.write('item\trun\tjob\tstatus\tnodes\texpected\tnodes_ok\tpiece_sha16\tdigest_ok\tstmt_mod16\tcells16\tstmt_ref_ok\taxioms_ok\trd_fallback\tkernel_ms\tjob_wall_s\thost\tengine\n')
     for x in sorted(led): o.write('\t'.join(str(v) for v in x) + '\n')
 open(os.path.join(out, 'green.txt'), 'w').write('\n'.join(sorted(greens)) + '\n')
 known = [i for i in exp if i != 'seed' and exp[i][2] == 'counted']

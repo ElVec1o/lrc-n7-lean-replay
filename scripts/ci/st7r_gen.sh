@@ -13,14 +13,35 @@ cp data/st7r/hdr.txt "$D/hdr.txt"; echo 1 > "$D/seed.done"; cp "data/st7r/items/
 M4="4,1:0,2:0;4,1:0,3:0;4,2:0,3:0;4,1:0,2:0,3:0"; P5="5,1:0,2:0,3:0,5:0;5,1:0,2:0,4:0,5:0;5,2:0,3:0,4:0,5:0"
 OPT="score=2 subs=0 wtry=8 pfix=1 pool=1 wtry2=8 kn=1 rmin=0"
 S7=1:0,2:0,3:0,4:0,5:-2,6:-4,1:1,2:1,3:1,2:-1,3:-1,4:-1,7:-6
-t0=$(date +%s)
-"$ENG" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$D" thr=1 stop=0 cert=1 qb=1000000 wall=1e12 > "$D/engine.out" 2> "$D/engine.err"
+t0=$(date +%s); DPW=0; EMODE=prod
+REUSE_ARGS=""
+if [ "${ENGINE_REUSE:-0}" = 1 ]; then   # REUSE_PIPE: witness-reuse tree (CUTTREE scheme 2).  Pass 1 = DP measure run (no certificate, r1=14 nocut=1: every production node with >= 2 nodes below it is shadow-run with the witnesses its own subtree used,
+  # bottom-up DP keeps the smaller tree), awk turns the DPIN/DPNODE lines into the decision file (node key = FNV of the LP centre bits, deterministic), pass 2 = the normal cert-mode run with r1=15 dec=FILE.  Same grammar, same item statement.
+  EMODE=reuse; DP="$D/dp"; mkdir -p "$DP/items" "$DP/pieces"; cp "$D/hdr.txt" "$DP/hdr.txt"; echo 1 > "$DP/seed.done"; cp "$D/items/$ID.item" "$DP/items/"; echo "$ID" > "$DP/queue.log"; : > "$DP/done.log"
+  "$ENG" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$DP" thr=1 stop=0 cert=0 nostream=1 qb=1000000 wall=1e12 r1=14 r1rs=1000 famw2=64 dmax=64 nocut=1 > "$D/dp.out" 2> "$D/dp.err"
+  rc=$?; [ "$rc" = 0 ] || { echo "ENGINE(reuse DP pass) rc=$rc for $ID"; tail -3 "$D/dp.err"; exit 2; }
+  awk '/^DPIN/{sp++; key[sp]=$2; n[sp]=0; next}
+       /^DPNODE/{d=""; for(i=2;i<=NF;i++){split($i,a,"="); v[a[1]]=a[2]}
+         k1=(("keep1" in v)? v["keep1"] : v["keep"]); r2=((("r2") in v)? v["r2"]+0 : 0); r2ok=((("r2ok") in v)? v["r2ok"]+0 : 0)
+         if (v["key"]!=key[sp]) {print "DPNODE key mismatch" > "/dev/stderr"; exit 3}
+         if (r2ok && r2 < k1) { n[sp]=0; out[sp,++n[sp]]=v["key"] " S"; cnt=1 } else { cnt=n[sp] }
+         sp--; if (sp>0) { for(j=1;j<=cnt;j++){ out[sp,++n[sp]]=out[sp+1,j] } } else { for(j=1;j<=cnt;j++) print out[1,j] > "'"$D"'/reuse.dec" }
+         delete v; next}' "$D/dp.out" || { echo "reuse DP awk failed"; exit 2; }
+  [ -f "$D/reuse.dec" ] || : > "$D/reuse.dec"
+  DPW=$(( $(date +%s) - t0 )); REUSE_ARGS="r1=15 famw2=64 dec=$D/reuse.dec"
+fi
+"$ENG" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$D" thr=1 stop=0 cert=1 qb=1000000 wall=1e12 $REUSE_ARGS > "$D/engine.out" 2> "$D/engine.err"
 rc=$?; t1=$(date +%s)
 [ "$rc" = 0 ] || { echo "ENGINE rc=$rc for $ID"; tail -3 "$D/engine.err"; exit 2; }
 L=$(awk -v id="$ID" '$1==id' "$D/done.log" | head -1)
 [ -n "$L" ] || { echo "ENGINE: no done.log row for $ID"; exit 2; }
 PB=$(wc -c < "$D/pieces/$ID.bin" 2>/dev/null || echo 0); if command -v sha256sum >/dev/null; then PS=$(sha256sum "$D/pieces/$ID.bin" | cut -c1-16); else PS=$(shasum -a 256 "$D/pieces/$ID.bin" | cut -c1-16); fi
-echo "$L" | awk -v pb="$PB" -v ps="$PS" -v w="$((t1-t0))" '{printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", $1,$3,$4,$2,$10,$11,$8,$9,pb,ps,$16,w}' > "$D/gen.txt"
+if [ "$EMODE" = reuse ]; then   # the applied run must reproduce the DP node count exactly (CUTTREE: deterministic on every item tested); prod count recorded for the ledger
+  B1=$(sed -n 's/^DPTOTAL .*best1=\([0-9]*\).*/\1/p' "$D/dp.out" | tail -1); PN=$(sed -n 's/^DPTOTAL prod=\([0-9]*\).*/\1/p' "$D/dp.out" | tail -1); NN=$(echo "$L" | awk '{print $3}')
+  [ -n "$B1" ] && [ "$B1" = "$NN" ] || { echo "REUSE: applied run has $NN nodes, DP predicted ${B1:-none}"; exit 2; }
+  echo "REUSE prod_nodes $PN reuse_nodes $NN ratio $(awk -v a="$PN" -v b="$NN" 'BEGIN{printf "%.3f", a/b}') dp_wall_s $DPW" > "$D/reuse.txt"; cat "$D/reuse.txt"
+fi
+echo "$L" | awk -v pb="$PB" -v ps="$PS" -v w="$((t1-t0))" -v em="$EMODE" -v dpw="$DPW" '{printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", $1,$3,$4,$2,$10,$11,$8,$9,pb,ps,$16,w,em,dpw}' > "$D/gen.txt"
 cat "$D/gen.txt"
 echo "$L" | awk '{ if ($2!="done" && $2!="split") exit 2; if ($10!=0) exit 2; if ($11!=0) exit 3; exit 0 }'; rc=$?
 [ "$rc" = 0 ] || { echo "ENGINE RESULT NOT CLEAN for $ID (status/bad/unres): $L"; exit $rc; }

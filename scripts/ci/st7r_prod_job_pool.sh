@@ -15,11 +15,12 @@ set -uo pipefail
 JOB="$1"; IDS="$2"; WORKERS="${3:-3}"; NEG="${4:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 export KC2CHECK="${KC2CHECK:-1}" KC2PAR="${KC2PAR:-narrow}"   # KC2_PIPE: the exact reference checker always runs inside the converter (about 3% of the conversion): a chunk that it rejects must fall back to rd BEFORE Lean sees it
+export ENGINE_REUSE="${ENGINE_REUSE:-0}"   # REUSE_PIPE: 1 = witness-reuse engine mode (st7r_gen.sh), default 0 = production pieces, digests of existing items unchanged
 export READER="${READER:-rd}" FUSED="${FUSED:-1}" MAXN="${MAXN:-200}" SPLITN="${SPLITN:-40}" STMTREF="${STMTREF:-data/st7r/stmtref.tsv}" RD_FALLBACK_FATAL="${RD_FALLBACK_FATAL:-0}"
 ENGINE="${ENGINE:-rust/n6c9d/target/release/n6c9d}"; FAILS=0; JOB2="${JOB2:-scripts/ci/st7r_job2p.sh}"   # JOB2 is overridable only to test the driver with a stub
 P="out/prod/$JOB"; mkdir -p "$P" out/gen data/st7r/items
 R="$P/results.tsv"
-[ -s "$R" ] || printf 'job\titem\tstatus\tdetail\tnodes\tpiece_sha16\tgen_wall_s\tcert_fail\tchunks\tconv_s\tkernel_ms\telab_ms\tbuild_wall_s\tjob_wall_s\tmaxrss_mb\tpeak_anon_mb\tstmt16\tstmt_mod16\tcells16\tdecls\trd_leaves\trd_fallback\tparw\taxioms\thost\tend_utc\n' > "$R"
+[ -s "$R" ] || printf 'job\titem\tstatus\tdetail\tnodes\tpiece_sha16\tgen_wall_s\tcert_fail\tchunks\tconv_s\tkernel_ms\telab_ms\tbuild_wall_s\tjob_wall_s\tmaxrss_mb\tpeak_anon_mb\tstmt16\tstmt_mod16\tcells16\tdecls\trd_leaves\trd_fallback\tparw\taxioms\thost\tend_utc\tengine\n' > "$R"
 HOST="$(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//; s/[[:space:]]\+/_/g')"
 [ -d data/st7r/items ] && [ "$(ls data/st7r/items | wc -l)" -gt 0 ] || { tar xJf data/st7r/items.tar.xz -C data/st7r/ ; }   # the archive holds items/<id>.item
 [ -x "$ENGINE" ] || { (cd rust/n6c9d && cargo build --release 2>&1 | tail -1); }
@@ -33,7 +34,8 @@ row() {  # row ITEM STATUS DETAIL [extra columns from result.tsv]
     rc="$rc\t$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) c[$i]=i} NR==2{print $c["parw"]}' "$O/result.tsv")"
   else rc="$rc\t-"; fi
   local ax="-"; [ -f "$O/axioms.txt" ] && ax=$(sed 's/.*\[\(.*\)\].*/\1/' "$O/axioms.txt" | sort -u | tr '\n' ';' | tr -d ' ')
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%s\t%s\n' "$JOB" "$id" "$st" "$dt" "$n" "$ps" "$gw" "$cf" "$rc" "$ax" "$HOST" "$(date -u +%FT%TZ)" >> "$R"
+  local em="prod"; [ -f "$G" ] && em=$(cut -f13 "$G"); [ -n "$em" ] || em=prod   # REUSE_PIPE: engine mode of the piece (prod | reuse), last column; the reader is in detail ("reader=...")
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%s\t%s\t%s\n' "$JOB" "$id" "$st" "$dt" "$n" "$ps" "$gw" "$cf" "$rc" "$ax" "$HOST" "$(date -u +%FT%TZ)" "$em" >> "$R"
 }
 cleanup() {  # delete generated sources, oleans, logs of ONE item (tag = first 8 hex digits); keeps out/st7r/<id> (small result files)
   local T="${1:0:8}"; [ "${KEEP:-0}" = 1 ] && return 0; [ -n "$T" ] || return 0
@@ -91,8 +93,9 @@ for id in $LIST; do
   if [ "$g" = 3 ]; then row "$id" SKIP_UNRES "engine reports UNRES cells: needs resfix engine and the K2 path"; cleanup "$id"; continue; fi
   if [ "$g" != 0 ]; then savefail "$id"; row "$id" FAIL_GEN "engine or item not clean (exit $g)"; tail -3 "$P/gen_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; fi
   DG=$(cut -f10 "out/gen/$id/gen.txt")
-  if [ -f data/st7r/digests.tsv ] && awk -v id="$id" '$1==id{f=1} END{exit !f}' data/st7r/digests.tsv; then
-    awk -v id="$id" -v d="$DG" '$1==id{ if ($2==d) ok=1; else bad=1 } END{exit (ok && !bad) ? 0 : 1}' data/st7r/digests.tsv || { row "$id" FAIL_DIGEST "regenerated piece sha16 $DG differs from data/st7r/digests.tsv"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; }
+  DIGF=data/st7r/digests.tsv; [ "${ENGINE_REUSE:-0}" = 1 ] && DIGF=data/st7r/digests_reuse.tsv   # REUSE_PIPE: the reuse piece has its own pinned digests (none yet: recorded only)
+  if [ -f "$DIGF" ] && awk -v id="$id" '$1==id{f=1} END{exit !f}' "$DIGF"; then
+    awk -v id="$id" -v d="$DG" '$1==id{ if ($2==d) ok=1; else bad=1 } END{exit (ok && !bad) ? 0 : 1}' "$DIGF" || { row "$id" FAIL_DIGEST "regenerated piece sha16 $DG differs from $DIGF"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; }
   fi
   echo "$READER" > "$Q/reader_$id"; PREPOK=0
   if READER="$READER" PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then PREPOK=1

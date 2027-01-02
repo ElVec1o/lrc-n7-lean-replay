@@ -11,3 +11,6 @@ num-integer = "0.1"
 
 [profile.release]
 opt-level = 3
+
+[features]
+loose = []

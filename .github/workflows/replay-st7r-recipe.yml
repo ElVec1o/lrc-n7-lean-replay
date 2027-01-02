@@ -370,6 +370,10 @@ jobs:
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"
+          if [ "${{ matrix.job.kcmp }}" = 2 ]; then   # REUSE_PIPE: witness-reuse engine mode on top of RD and KC2, same runner
+            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/reusecmp.sh "${{ matrix.job.id }}" 2>&1 | tee out-job.log
+            exit "${PIPESTATUS[0]}"
+          fi
           if [ "${{ matrix.job.kcmp }}" = 1 ]; then   # KC2_PIPE: KC2 kernel checker against the RD control on the same runner
             /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/kc2cmp.sh "${{ matrix.job.id }}" 2>&1 | tee out-job.log
             exit "${PIPESTATUS[0]}"
@@ -412,6 +416,7 @@ jobs:
             out/prod/${{ matrix.job.name }}/pool.log
             out/lanecmp
             out/kc2cmp
+            out/reusecmp
           overwrite: true
           if-no-files-found: warn
           retention-days: 90

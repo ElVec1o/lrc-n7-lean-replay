@@ -31,6 +31,10 @@ KC = [c('adc8_kc2_fmn200', 'adc8', 3, 40, 0, 0, 0, 'kc2', 1, 0, 200), c('adc8_kc
 if len(sys.argv) > 1 and sys.argv[1] == 'kc2cmp':
     js = [{'name': 'kc2cmp', 'ids': '', 'id': IT['a945'], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'kc2', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'kcmp': 1}]
     print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
+# REUSE_PIPE: `reusecmp` = ONE job that runs scripts/ci/reusecmp.sh on the same runner: a945 through prod RD, reuse RD, prod KC2, reuse KC2 (pseudo-random order) and the control repeated, then negative controls of the reuse mode (adc8)
+if len(sys.argv) > 1 and sys.argv[1] == 'reusecmp':
+    js = [{'name': 'reusecmp', 'ids': '', 'id': IT['a945'], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'kc2', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'kcmp': 2}]
+    print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
 # production default: the dominance reader (rd), fused conversion, maxnodes 200, 3 workers; cell name prod_<item>
 PROD = [c('prod_' + it, it, 3, 40, 0, 0, 0, 'rd', 1, 0, 200) for it in ('adc8', 'd591', 'p252', 'a945')]
 # ST7R_PROD (2027-01-02): production cells.  `prod:PLANFILE:WAVE[:NEGEVERY]` = every job of wave WAVE of a plan file written by scripts/ci/st7r_pack.py (columns job wave planned_s expected_s nodes n_items kinds ids synthetic);
