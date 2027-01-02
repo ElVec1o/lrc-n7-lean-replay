@@ -34,6 +34,10 @@ on:
         description: "run id holding the st7rrd artifact (compiled RD chain); blank: build it in this run when an rd cell is selected"
         type: string
         default: ""
+      kc2_run:
+        description: "run id holding the st7rkc2 artifact (compiled KC2 soundness chain N7/KC2, 24 modules); blank: build it in this run when a kc2 cell is selected"
+        type: string
+        default: ""
       tools_run:
         description: "run id holding the st7rtools2 artifact (wconv2, rhtools, n6c9d); blank: build the tools in this run"
         type: string
@@ -94,7 +98,7 @@ jobs:
 
   rvchain:   # ST7R_R5V: compile the packed-reader chain WLeafRV0..RV12 on top of the compiled base (only when an `rd: rv` cell is selected)
     needs: [plan, base]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (contains(needs.plan.outputs.jobs, '"rd":"rv"') || contains(needs.plan.outputs.jobs, '"rd":"rd"')) && inputs.rv_run == '' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (contains(needs.plan.outputs.jobs, '"rd":"rv"') || contains(needs.plan.outputs.jobs, '"rd":"rd"') || contains(needs.plan.outputs.jobs, '"rd":"kc2"')) && inputs.rv_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -136,7 +140,7 @@ jobs:
 
   rdchain:   # DIRECT_LEAF: compile WLeafRD0..RD2 (dominance leaf reader) on top of base + rv chain (only when an `rd: rd` cell is selected)
     needs: [plan, base, rvchain]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"rd"') && inputs.rd_run == '' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (contains(needs.plan.outputs.jobs, '"rd":"rd"') || contains(needs.plan.outputs.jobs, '"rd":"kc2"')) && inputs.rd_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -189,9 +193,80 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  kc2chain:   # KC2_PIPE: compile the KC2 soundness chain N7/KC2 (24 modules, Defs .. ParFinal) on top of base + rv chain + rd chain (only when a `kc2` cell is selected)
+    needs: [plan, base, rvchain, rdchain]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (needs.rdchain.result == 'success' || needs.rdchain.result == 'skipped') && contains(needs.plan.outputs.jobs, '"rd":"kc2"') && inputs.kc2_run == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/setup.sh
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run == '' }}
+        with:
+          name: st7rbase
+          path: out/base
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.base_run != '' }}
+        with:
+          name: st7rbase
+          path: out/base
+          run-id: ${{ inputs.base_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rv_run == '' }}
+        with:
+          name: st7rrv
+          path: out/rv
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rv_run != '' }}
+        with:
+          name: st7rrv
+          path: out/rv
+          run-id: ${{ inputs.rv_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rd_run == '' }}
+        with:
+          name: st7rrd
+          path: out/rdart
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.rd_run != '' }}
+        with:
+          name: st7rrd
+          path: out/rdart
+          run-id: ${{ inputs.rd_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: unpack base, rv chain, rd chain; build N7/KC2
+        shell: bash
+        run: |
+          mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean && tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean && tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean
+          python3 scripts/ci/plan.py list-minus st7r-kc2 st7r-rd > out-kc2.txt; mkdir -p out; mv out-kc2.txt out/list-st7r-kc2.txt; cat out/list-st7r-kc2.txt
+          scripts/ci/build.sh out/list-st7r-kc2.txt st7r-kc2 2>&1 | tee out/kc2-build.log
+          grep -h -A3 "depends on axioms" out/logs/LRSpectrumFull.Delta5.N7.KC2.*.log | tee out/kc2-axioms.txt
+          ! grep -E "sorryAx|ofReduceBool|trustCompiler|native_decide" out/kc2-axioms.txt
+          grep -q "KC2.chunk_closedKC_PAR' depends on axioms: \[propext, Classical.choice, Quot.sound\]" out/kc2-axioms.txt
+          test -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/ParFinal.olean
+          tar czf out/st7r-kc2.tar.gz -C .lake/build/lib/lean LRSpectrumFull/Delta5/N7/KC2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st7rkc2
+          path: |
+            out/st7r-kc2.tar.gz
+            out/kc2-build.log
+            out/kc2-axioms.txt
+            out/ledger-st7r-kc2.tsv
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
   replay:
-    needs: [plan, tools, base, rvchain, rdchain]
-    if: ${{ !cancelled() && inputs.cells != 'probe' && needs.plan.result == 'success' && (needs.tools.result == 'success' || needs.tools.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (needs.rdchain.result == 'success' || needs.rdchain.result == 'skipped') }}
+    needs: [plan, tools, base, rvchain, rdchain, kc2chain]
+    if: ${{ !cancelled() && inputs.cells != 'probe' && needs.plan.result == 'success' && (needs.tools.result == 'success' || needs.tools.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.rvchain.result == 'success' || needs.rvchain.result == 'skipped') && (needs.rdchain.result == 'success' || needs.rdchain.result == 'skipped') && (needs.kc2chain.result == 'success' || needs.kc2chain.result == 'skipped') }}
     runs-on: ubuntu-24.04
     name: replay ${{ matrix.job.name }}
     timeout-minutes: 355
@@ -230,12 +305,12 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - uses: actions/download-artifact@v4
-        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd') && inputs.rv_run == '' }}
+        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd' || matrix.job.rd == 'kc2') && inputs.rv_run == '' }}
         with:
           name: st7rrv
           path: out/rv
       - uses: actions/download-artifact@v4
-        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd') && inputs.rv_run != '' }}
+        if: ${{ (matrix.job.rd == 'rv' || matrix.job.rd == 'rd' || matrix.job.rd == 'kc2') && inputs.rv_run != '' }}
         with:
           name: st7rrv
           path: out/rv
@@ -243,16 +318,29 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - uses: actions/download-artifact@v4
-        if: ${{ matrix.job.rd == 'rd' && inputs.rd_run == '' }}
+        if: ${{ (matrix.job.rd == 'rd' || matrix.job.rd == 'kc2') && inputs.rd_run == '' }}
         with:
           name: st7rrd
           path: out/rdart
       - uses: actions/download-artifact@v4
-        if: ${{ matrix.job.rd == 'rd' && inputs.rd_run != '' }}
+        if: ${{ (matrix.job.rd == 'rd' || matrix.job.rd == 'kc2') && inputs.rd_run != '' }}
         with:
           name: st7rrd
           path: out/rdart
           run-id: ${{ inputs.rd_run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.job.rd == 'kc2' && inputs.kc2_run == '' }}
+        with:
+          name: st7rkc2
+          path: out/kc2art
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.job.rd == 'kc2' && inputs.kc2_run != '' }}
+        with:
+          name: st7rkc2
+          path: out/kc2art
+          run-id: ${{ inputs.kc2_run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
       - name: unpack tools and the compiled base
@@ -261,8 +349,9 @@ jobs:
           mkdir -p rust/wconv2/target/release rust/n6c9d/target/release; cp out/bin/wconv2 out/bin/rhtools rust/wconv2/target/release/; cp out/bin/n6c9d rust/n6c9d/target/release/; chmod +x rust/wconv2/target/release/* rust/n6c9d/target/release/*
           mkdir -p .lake/build/lib/lean && tar xzf out/base/st7r-base.tar.gz -C .lake/build/lib/lean
           ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/M1/RH | head -3
-          if [ "${{ matrix.job.rd }}" = rd ]; then tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean; fi
-          if [ "${{ matrix.job.rd }}" = rv ] || [ "${{ matrix.job.rd }}" = rd ]; then tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -c WLeafRV; fi
+          if [ "${{ matrix.job.rd }}" = rd ] || [ "${{ matrix.job.rd }}" = kc2 ]; then tar xzf out/rdart/st7r-rd.tar.gz -C .lake/build/lib/lean; fi
+          if [ "${{ matrix.job.rd }}" = kc2 ]; then tar xzf out/kc2art/st7r-kc2.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2 | grep -c olean; fi
+          if [ "${{ matrix.job.rd }}" = rv ] || [ "${{ matrix.job.rd }}" = rd ] || [ "${{ matrix.job.rd }}" = kc2 ]; then tar xzf out/rv/st7r-rv.tar.gz -C .lake/build/lib/lean; ls .lake/build/lib/lean/LRSpectrumFull/Delta5/N7 | grep -c WLeafRV; fi
       - name: replay ${{ matrix.job.name }} (item ${{ matrix.job.id }}, workers ${{ matrix.job.w }}, split ${{ matrix.job.sp }}, reader ${{ matrix.job.rd }}, termpf ${{ matrix.job.tp }}, noprof ${{ matrix.job.np }}, neg ${{ matrix.job.neg }})
         env:
           CELL: ${{ matrix.job.name }}
@@ -278,6 +367,10 @@ jobs:
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"
+          if [ "${{ matrix.job.kcmp }}" = 1 ]; then   # KC2_PIPE: KC2 kernel checker against the RD control on the same runner
+            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/kc2cmp.sh "${{ matrix.job.id }}" 2>&1 | tee out-job.log
+            exit "${PIPESTATUS[0]}"
+          fi
           if [ "${{ matrix.job.cmp }}" = 1 ]; then   # LANE_POOL comparison: sequential vs pooled, same runner
             /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/lanecmp.sh "${{ matrix.job.ids }}" 2>&1 | tee out-job.log
             exit "${PIPESTATUS[0]}"
@@ -315,6 +408,7 @@ jobs:
             out/prod/${{ matrix.job.name }}/pool_stats.txt
             out/prod/${{ matrix.job.name }}/pool.log
             out/lanecmp
+            out/kc2cmp
           overwrite: true
           if-no-files-found: warn
           retention-days: 90

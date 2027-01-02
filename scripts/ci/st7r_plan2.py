@@ -25,6 +25,12 @@ FU = [c('a945_rv_ctl', 'a945', 3, 40, 0, 0, 0, 'rv'), c('a945_rv_fused', 'a945',
 RD = [c('a945_rd_fmn200', 'a945', 3, 40, 0, 0, 0, 'rd', 1, 0, 200), c('adc8_rdneg_fused', 'adc8', 3, 40, 0, 0, 1, 'rd', 1)]
 # DIRECT_LEAF2 (2027-01-02): breadth, RV control and RD on the same items in the same run (fused, maxnodes 200, 3 workers)
 BR = [c(it + '_' + r + '_fmn200', it, 3, 40, 0, 0, 0, r, 1, 0, 200) for it in ('d591', 'p252') for r in ('rv', 'rd')]
+# KC2_PIPE (2027-01-02): the lean kernel checker KC2 (converter kc2=1, chunk theorem KC2.chunk_closedKC_PAR', St7R Par 88 13 12 54 7 only), fused, maxnodes 200, 3 workers; cells by name
+KC = [c('adc8_kc2_fmn200', 'adc8', 3, 40, 0, 0, 0, 'kc2', 1, 0, 200), c('adc8_kc2neg_fused', 'adc8', 3, 40, 0, 0, 1, 'kc2', 1), c('a945_kc2_fmn200', 'a945', 3, 40, 0, 0, 0, 'kc2', 1, 0, 200)]
+# `kc2cmp` = ONE job that runs scripts/ci/kc2cmp.sh on the same runner: a945 through the RD control and the KC2 reader (arms rd, kc2a, kc2b, rd2), then the negative control of the KC2 reader (adc8)
+if len(sys.argv) > 1 and sys.argv[1] == 'kc2cmp':
+    js = [{'name': 'kc2cmp', 'ids': '', 'id': IT['a945'], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'kc2', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'kcmp': 1}]
+    print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
 # production default: the dominance reader (rd), fused conversion, maxnodes 200, 3 workers; cell name prod_<item>
 PROD = [c('prod_' + it, it, 3, 40, 0, 0, 0, 'rd', 1, 0, 200) for it in ('adc8', 'd591', 'p252', 'a945')]
 # ST7R_PROD (2027-01-02): production cells.  `prod:PLANFILE:WAVE[:NEGEVERY]` = every job of wave WAVE of a plan file written by scripts/ci/st7r_pack.py (columns job wave planned_s expected_s nodes n_items kinds ids synthetic);
@@ -64,7 +70,7 @@ if sel == 'probe':   # setup probe: handled by the `probe` job of the workflow, 
 if sel == 'prodsmoke':
     js = [{'name': 'smoke', 'ids': IT['adc8'], 'id': IT['adc8'], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'rd', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 1}]
     print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
-js = J if sel == 'all' else [j for j in J + RV + FU + RD + BR + PROD if j['name'] in sel.split(',')]
+js = J if sel == 'all' else [j for j in J + RV + FU + RD + BR + KC + PROD if j['name'] in sel.split(',')]
 assert js, 'no job selected'
 print('jobs=' + json.dumps(js, separators=(',', ':')))
 print('n=%d' % len(js))

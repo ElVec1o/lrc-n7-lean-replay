@@ -1,4 +1,5 @@
 mod xlp;
+mod kc2;
 // n6check.rs -- INDEPENDENT checker for N_6 certificates (FORMAT.md).  Written from FORMAT.md only; shares no code with n6c.rs.
 // Trust base after PASS: this file's i128 identity checks, the tree logic, the facet formulas of FORMAT.md section 2 (Lemma P, Lemma M, cascade, Lemma ICW).
 // usage: n6check DIR [table=FILE] [append=NAME] [thr=N] [trust_lists=1] [refute=1]
@@ -903,6 +904,38 @@ fn push_cert_v(t: &mut Vec<i128>, c: &Cert, rows: &[F], g: &F, nv: usize, rt: &m
 struct DomPlan { astar: Vec<usize>, bstar: Vec<usize>, ia: Vec<usize>, ib: Vec<usize>, p1: Vec<Option<F>>, p2: Vec<Option<F>>, cores: Vec<Vec<F>> }
 struct Plan { empty: bool, facets: Vec<(usize, [Option<F>; 3])>, dom: Option<DomPlan> }
 static DOMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// KC2 (ROUND7/KC2_PIPE): reader mode kc2=1 (implies rd=1): every chunk is converted to the KC2 token stream (src/kc2.rs) before writing; kc2check=1 also runs the exact reference checker on the result; kc2local=1: chunk-local nonces (byte-equality tests against FABLE_KC2/kc2.py)
+static KC2ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KC2CHK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KC2LOCAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KC2ERR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static KC2T0: Mutex<Option<HashMap<u64, num_bigint::BigUint>>> = Mutex::new(None);
+static KC2PEND: Mutex<Vec<(u64, u64, num_bigint::BigUint)>> = Mutex::new(Vec::new());
+static KC2ST: Mutex<Option<(kc2::Stats, u64, u64, f64)>> = Mutex::new(None);   // stats, chunks converted, chunks rejected by the reference checker, seconds in the reference checker
+fn kc2_parse_tok(t: &str) -> num_bigint::BigUint { match t.strip_prefix("0x") { Some(h) => num_bigint::BigUint::parse_bytes(h.as_bytes(), 16).unwrap(), None => num_bigint::BigUint::parse_bytes(t.as_bytes(), 10).unwrap() } }
+/// convert the RD token strings of one chunk to KC2 token strings; Err(msg) is reported as an ERROR line (the chunk is not written)
+fn kc2_chunk(name: &str, id: u64, tk: &Vec<String>, t0: &num_bigint::BigUint, par: [u64; 5], holes: &Vec<u64>) -> Result<Vec<String>, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if par != [kc2::W as u64, kc2::L as u64, kc2::BE as u64, kc2::MB as u64, kc2::IB as u64] { return Err(format!("kc2 needs par=88,13,12,54,7 (the Par of KC2.PAR), this chunk has {:?}", par)); }
+    let c = kc2::C::new(); let ts: Vec<num_bigint::BigUint> = tk.iter().map(|x| kc2_parse_tok(x)).collect();
+    let mut g = KC2ST.lock().unwrap(); let e = g.get_or_insert_with(|| (kc2::Stats::new(), 0, 0, 0.0));
+    let mut out = kc2::convert(&c, &ts, &mut e.0).map_err(|m| format!("{} (chunk {})", m, name))?;
+    if !KC2LOCAL.load(Relaxed) { let base = NONCE.fetch_add(out.len() as u64, Relaxed); assert!(base + (out.len() as u64) < (1u64 << 32), "nonce counter exhausted"); let add = num_bigint::BigUint::from(8 * base); for t in out.iter_mut() { *t += &add; } }
+    if KC2CHK.load(Relaxed) {
+        let t1 = std::time::Instant::now();
+        let mut st2 = kc2::Stats::new();
+        let r = kc2::run(&c, &mut st2, &out, t0).map_err(|m| format!("reference checker: {} (chunk {})", m, name))?;
+        e.3 += t1.elapsed().as_secs_f64(); e.0.pair += st2.pair; e.0.id += st2.id; e.0.vid += st2.vid;
+        match r {
+            None => { e.2 += 1; return Err(format!("kc2 reference checker REJECTS the converted chunk {}", name)); }
+            Some(hs) => { if hs.len() != holes.len() { return Err(format!("kc2: {} hole tokens but {} holes in the chunk header ({})", hs.len(), holes.len(), name)); }
+                let mut p = KC2PEND.lock().unwrap(); for (h, t) in holes.iter().zip(hs.into_iter()) { p.push((id, *h, t)); } }
+        }
+        KC2T0.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, t0.clone());
+    }
+    e.1 += 1;
+    Ok(out.iter().map(|t| format!("0x{:x}", t)).collect())
+}
 
 #[derive(Default)]
 struct Cnt { nodes: u64, leaves: u64, empty_leaves: u64, lem: u64, lem_cheap: u64, facets: u64, slot_uses: u64, holes: u64, cuts: u64, dead: u64,
@@ -1223,15 +1256,28 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
             tk.push(format!("0x{:x}", fnat(c)));
         } else { tk.push(t.to_string()); }
     }
-    if AUDIT.load(std::sync::atomic::Ordering::Relaxed) {
+    if AUDIT.load(std::sync::atomic::Ordering::Relaxed) && !KC2ON.load(std::sync::atomic::Ordering::Relaxed) {
         let mut g = LOWSEEN.lock().unwrap(); let e = g.get_or_insert_with(|| (HashSet::new(), 0, 0));
         for t in &tk { if t.len() > 18 { let hex = &t[2..]; let lowhex = if hex.len() > 16 { &hex[hex.len() - 16..] } else { hex }; let v = u64::from_str_radix(lowhex, 16).unwrap(); e.1 += 1; e.0.insert(v); } }
     }
     if NOWRITE.load(std::sync::atomic::Ordering::Relaxed) { return (w, tk.len()); }
+    let mut kc2_line = false;
+    if KC2ON.load(std::sync::atomic::Ordering::Relaxed) {
+        let hids: Vec<u64> = toks.iter().filter(|&&t| t >= (1i128 << 70) && t < (1i128 << 71)).map(|&t| (t - (1i128 << 70)) as u64).collect();
+        match kc2_chunk(name, id, &tk, &t0, [w as u64, l as u64, be as u64, mb as u64, ib as u64], &hids) {
+            Ok(v) => { tk = v; kc2_line = true;
+                if AUDIT.load(std::sync::atomic::Ordering::Relaxed) {   // same audit as for RD tokens, on the KC2 tokens (every token carries a nonce: distinct low 64-bit words)
+                    let mut g = LOWSEEN.lock().unwrap(); let e = g.get_or_insert_with(|| (HashSet::new(), 0, 0));
+                    for t in &tk { if t.len() > 18 { let hex = &t[2..]; let lowhex = if hex.len() > 16 { &hex[hex.len() - 16..] } else { hex }; let v = u64::from_str_radix(lowhex, 16).unwrap(); e.1 += 1; e.0.insert(v); } }
+                } }
+            Err(m) => { println!("ERROR {}", m); KC2ERR.fetch_add(1, std::sync::atomic::Ordering::Relaxed); return (w, 0); }
+        }
+    }
     s.push_str(&format!("toks {}\n", tk.len()));
     s.push_str(&tk.join(" ")); s.push('\n');
     { let hs: Vec<String> = toks.iter().filter(|&&t| t >= (1i128 << 70) && t < (1i128 << 71)).map(|&t| format!("{}", t - (1i128 << 70))).collect();
       s.push_str(&format!("holes {} {}\niholes {}\n", hs.len(), hs.join(" "), ITEMHOLES.load(std::sync::atomic::Ordering::Relaxed))); }
+    if kc2_line { s.push_str("kc2 1\n"); }
     std::fs::write(format!("{}/{}.qchunk", out, name), s).unwrap();
     (w, tk.len())
 }
@@ -1247,6 +1293,9 @@ fn main() {
     let sel = get("pieces").unwrap_or("seed".to_string());
     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
     if get("rd").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("kc2").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); KC2ON.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("kc2check").is_some() { KC2CHK.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("kc2local").is_some() { KC2LOCAL.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
@@ -1293,10 +1342,17 @@ fn main() {
     }
     if FUSED.load(std::sync::atomic::Ordering::Relaxed) { let t_f = std::time::Instant::now(); let (n, tt, mt) = flush_deferred(); tot_toks += tt; max_toks = max_toks.max(mt); eprintln!("FUSED packed {} chunks in {:.1} s", n, t_f.elapsed().as_secs_f64()); }
     let secs = t_start.elapsed().as_secs_f64(); let c = &gx.c;
+    errs += KC2ERR.load(std::sync::atomic::Ordering::Relaxed);
     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
     println!("close1 {} close2 {} rd_leaves {} rd_fallback {}", c.close1, c.close2, c.rd_leaves, c.rd_fallback); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
         c.nodes, c.leaves, c.empty_leaves, c.cuts, c.dead, c.holes, c.lem, c.lem as f64 / c.leaves.max(1) as f64, c.lem_cheap, c.facets, c.slot_uses, c.dom_leaves, c.asz, c.bsz, c.dom_fail, c.leaves_by_k, c.kalive_sum as f64 / (c.leaves - c.empty_leaves).max(1) as f64);
     println!("round-trip: certificates decoded and re-verified {} ; outside the lane bounds {} ; pass-1 lp pivots {}", gx.rt.0, gx.rt.1, gx.piv);
+    if let Some(e) = KC2ST.lock().unwrap().as_ref() {
+        let (mut ok, mut bad) = (0u64, 0u64);
+        { let t0m = KC2T0.lock().unwrap(); for (_, ch, t) in KC2PEND.lock().unwrap().iter() { match t0m.as_ref().and_then(|m| m.get(ch)) { Some(x) if x == t => ok += 1, _ => bad += 1 } } }
+        println!("KC2 chunks {} reference_rejects {} lem {} cut {} leaf {} hole {} chain {} valcut {} | check pairs {} ids {} vids {} | hole tables equal to the child T0: {} mismatched/unknown: {} | check_secs {:.1}", e.1, e.2, e.0.lem, e.0.cut, e.0.leaf, e.0.hole, e.0.chain, e.0.valcut, e.0.pair, e.0.id, e.0.vid, ok, bad, e.3);
+        if KC2CHK.load(std::sync::atomic::Ordering::Relaxed) && bad > 0 { println!("ERROR kc2 hole tables do not match the child T0 ({} cases)", bad); }
+    }
     println!("PARMAX {:?}", *PARMAX.lock().unwrap());
     println!("PARSEEN {:?}", PARSEEN.lock().unwrap());
     if let Some(e) = LOWSEEN.lock().unwrap().as_ref() { println!("AUDIT big tokens (>= 2^64) {} distinct low64 words {} (shared {})", e.1, e.0.len(), e.1 as usize - e.0.len()); }

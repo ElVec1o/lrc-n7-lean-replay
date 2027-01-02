@@ -39,8 +39,13 @@ stage() {   # stage NAME cmd... : run with /usr/bin/time, append a row (stdout o
 echo "cell $CELL fused $FUSED async $ASYNC_ARG maxn $MAXN leanfl [$LEANFL] splitn $SPLITN termpf $TERMPF noprof $NOPROF_ARG item $ID tag $T workers $WORKERS neg $NEG host $(uname -m) $(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//') nproc $(nproc) load $(cut -d' ' -f1-3 /proc/loadavg)"
 J0=$(date +%s)
 # 1. parmax pass, 2. conversion with dictionary
-if [ "$READER" = rv ] || [ "$READER" = rd ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
+if [ "$READER" = rv ] || [ "$READER" = rd ] || [ "$READER" = kc2 ]; then DICTARG=""; else DICTARG="dict=$O/d"; fi
 if [ "$READER" = rd ]; then DICTARG="$DICTARG rd=1"; fi   # DIRECT_LEAF: converter emits the dominance leaf (flag 6)
+if [ "$READER" = kc2 ]; then   # KC2_PIPE: converter emits the KC2 token stream (nonce on every token); St7R Par fixed to 88,13,12,54,7 (the Par of KC2.PAR); fused conversion only; KC2CHECK=1 also runs the exact reference checker inside the converter
+  [ "$FUSED" = 1 ] || { echo "READER=kc2 needs FUSED=1"; exit 1; }
+  [ -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/ParFinal.olean ] || { echo "KC2 soundness chain (LRSpectrumFull.Delta5.N7.KC2.ParFinal) is not built"; exit 1; }
+  DICTARG="$DICTARG kc2=1 par=88,13,12,54,7"; [ "${KC2CHECK:-0}" = 1 ] && DICTARG="$DICTARG kc2check=1"
+fi
 if [ "$FUSED" = 1 ]; then   # ST7R_FUSED: ONE walk; the converter packs at the end with the lane widths of the whole item (D2 width fix inside the converter)
   printf 'conv0\t0\t0\t0\t0\n' >> "$STG"
   stage conv bash -c "$W $O/it $O/x pieces=$ID maxnodes=$MAXN renonce=1 audit=1 fused=1 $DICTARG > $O/conv.log 2>$O/conv.err; rc=\$?; grep -h FUSED $O/conv.err >> $O/conv.log; exit \$rc"
@@ -55,7 +60,7 @@ grep -E '^(chunks|nodes|PARMAX|AUDIT|DICT|round-trip)' "$O/conv.log" | cut -c1-2
 grep -q ' errors 0 ' "$O/conv.log" || { tail -5 "$O/conv.log"; echo "CONVERTER ERRORS"; exit 1; }
 grep -q 'shared 0' "$O/conv.log" || { echo "AUDIT: shared low64 words"; exit 1; }
 # 3. dictionary entry evaluation (verified reader, compiled #eval)
-if [ "$READER" = rv ] || [ "$READER" = rd ]; then DMOD="RHE.P_$T"; DFILE="RHE/P_$T.lean"; DTHM="RHE.P_$T.HDRV"; DARG="RV:P_$T"; [ "$READER" = rd ] && DARG="RD:P_$T"; mkdir -p "$O/d"; printf 'eval\t0\t0\t0\t0\n' >> "$STG"
+if [ "$READER" = rv ] || [ "$READER" = rd ] || [ "$READER" = kc2 ]; then DMOD="RHE.P_$T"; DFILE="RHE/P_$T.lean"; DTHM="RHE.P_$T.HDRV"; DARG="RV:P_$T"; [ "$READER" = rd ] && DARG="RD:P_$T"; [ "$READER" = kc2 ] && DARG="KC:P_$T"; mkdir -p "$O/d"; printf 'eval\t0\t0\t0\t0\n' >> "$STG"
 else DMOD="RHDict.D_$T"; DFILE="RHDict/D_$T.lean"; DTHM="RHDict.D_$T.DICT_chk"; DARG="D_$T"
 "$R" evalmk "$O/d"
 stage eval bash -c "LEAN_PATH=$PWD/$OUT:$LP $LEAN $O/d/DictEval.lean > $O/d/FT.txt 2> $O/d/FT.err < /dev/null"
@@ -86,6 +91,7 @@ import $DMOD
 import RHE.$LAST
 #check @RHE.$LAST.item_good
 #print axioms $DTHM
+$( [ "$READER" = kc2 ] && echo "#print axioms KC2.chunk_closedKC_PAR'" )
 #print axioms RHE.$LAST.item_good
 LEAN
 if [ "$NEG" = 1 ]; then   # truncate the token list of the root chunk (last module, last tokdef line) to its first 12 tokens
@@ -117,7 +123,7 @@ PY2
 PARW=$(python3 -I scripts/ci/st7r_stmt_gate.py parw "$O/conv.log")
 read _a SM16 _b CE16 _c GND _d GNT <<< "$(python3 -I scripts/ci/st7r_stmt_gate.py hash "$O/decl.txt" "$PARW")"
 RDL=$(sed -n 's/.*rd_leaves \([0-9]*\) rd_fallback \([0-9]*\).*/\1/p' "$O/conv.log" | tail -1); RDF=$(sed -n 's/.*rd_leaves \([0-9]*\) rd_fallback \([0-9]*\).*/\2/p' "$O/conv.log" | tail -1)
-if [ "$READER" = rd ]; then
+if [ "$READER" = rd ] || [ "$READER" = kc2 ]; then
   [ -n "$RDL" ] || { echo "RD: converter printed no rd_leaves line (not in dominance mode?)"; exit 1; }
   if [ "$RDF" != 0 ] && [ "${RD_FALLBACK_FATAL:-0}" = 1 ]; then echo "RD FALLBACK: $RDF leaves took the flag-4 path"; exit 1; fi
 fi
@@ -154,7 +160,7 @@ grep -E 'BUILD PASS' "$O/build.log"
 if grep -lE 'sorry|native_decide|ofReduceBool' "$DFILE" RHE/E_${T}_*.lean "RHE/X_$T.lean"; then echo "FORBIDDEN CONSTRUCT in generated source"; exit 1; fi
 if grep -lE "declaration uses 'sorry'|unknown constant|unknown identifier|error:" out/logs/$DMOD.log out/logs/RHE.E_${T}_*.log out/logs/RHE.X_$T.log; then echo "ERROR/SORRY in a module log"; exit 1; fi
 grep -h "depends on axioms" "out/logs/RHE.X_$T.log" | tee "$O/axioms.txt"
-[ "$(wc -l < "$O/axioms.txt")" = 2 ] || { cat "out/logs/RHE.X_$T.log"; echo "axiom lines missing"; exit 1; }
+[ "$(wc -l < "$O/axioms.txt")" = "$([ "$READER" = kc2 ] && echo 3 || echo 2)" ] || { cat "out/logs/RHE.X_$T.log"; echo "axiom lines missing"; exit 1; }
 ! grep -Eq "sorryAx|ofReduceBool|trustCompiler" "$O/axioms.txt" || { echo "AXIOM CHECK FAILED"; exit 1; }
 python3 -I - "$O/axioms.txt" <<'PY'
 import sys, re

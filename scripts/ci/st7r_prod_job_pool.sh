@@ -97,7 +97,9 @@ for id in $LIST; do
   else savefail "$id"
     # KIND-2 content (kind != 0 witness, unsupported by the leaf converter, deterministic; found j00006/110d5ae8): every converter ERROR line is that message => held, not a failure of the check
     NERR=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NK2=$(grep -c '^ERROR.*kind != 0 witness' "out/st7r/$id/conv.log" 2>/dev/null)
+    NKC=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow)' "out/st7r/$id/conv.log" 2>/dev/null)   # KC2_PIPE: constructs outside the KC2 checker (leaf flags other than the dominance leaf, tag 5/11) and lanes wider than Par 88 13 12 54 7
     if [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$NK2" ]; then row "$id" SKIP_KIND2 "converter: kind != 0 witness not supported by the lemma leaf ($NK2 chunk errors); held, needs the kind-2 converter"
+    elif [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$((NK2+NKC))" ] && [ "$READER" = kc2 ]; then row "$id" SKIP_KC2 "converter: $NKC chunk errors outside the KC2 checker (kc2 unsupported / lane overflow) and $NK2 kind-2; held, rerun with READER=rd"
     else row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; fi
     cleanup "$id"; fi
 done
