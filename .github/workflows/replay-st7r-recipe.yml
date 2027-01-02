@@ -27,9 +27,9 @@ on:
         type: string
         default: ""
       base_run:
-        description: "run id holding the st7rbase artifact (blank: build the base in this run)"
+        description: "run id holding the st7rbase artifact (blank: build the base in this run).  THROUGHPUT: default is now blank, because `gh workflow run -f base_run=` (empty) falls back to a non-blank default"
         type: string
-        default: "52344409053"
+        default: ""
       rd_run:
         description: "run id holding the st7rrd artifact (compiled RD chain); blank: build it in this run when an rd cell is selected"
         type: string
