@@ -68,7 +68,7 @@ if [ "$MODE" = piece ]; then
   t1=$(date +%s); tail -4 "$A/gen.log"; STATUS=GEN_OK
   if { [ "$g" = 3 ] || { [ "$g" = 2 ] && grep -q "NOT CLEAN" "$A/gen.log"; }; } && [ "$RESFIX" = 1 ]; then   # exit 3 = UNRES cells, exit 2 with NOT CLEAN = BAD cells; resfix rebuilds both (tags 6 and 7)
     echo "UNRES cells reported: resfix pass (same engine build)"
-    "$TIMEBIN" -f 'resfix wall %e user %U sys %S maxrss_kb %M' "$ENGINE" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT resfix="$ID" dir="$G" > "$A/res.txt" 2> "$A/res.err"; r=$?
+    timeout -k 30 "${RESFIX_TMO_S:-7200}" "$TIMEBIN" -f 'resfix wall %e user %U sys %S maxrss_kb %M' "$ENGINE" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT resfix="$ID" dir="$G" > "$A/res.txt" 2> "$A/res.err"; r=$?
     cat "$A/res.txt" | cut -c1-300; tail -2 "$A/res.err"
     if [ "$r" = 0 ] && grep -q "^RESFIX $ID .* unres=0" "$A/res.txt" && [ -f "$G/pieces/$ID.bin.res" ]; then mv "$G/pieces/$ID.bin" "$G/pieces/$ID.bin.unres"; mv "$G/pieces/$ID.bin.res" "$G/pieces/$ID.bin"; g=0; STATUS=RESFIX_OK; PB2=$(wc -c < "$G/pieces/$ID.bin"); PS2=$(sha256sum "$G/pieces/$ID.bin" | cut -c1-16); awk -F"\t" -v OFS="\t" -v b="$PB2" -v h="$PS2" '{$9=b; $10=h; print}' "$G/gen.txt" > "$G/gen.tmp" && mv "$G/gen.tmp" "$G/gen.txt"
     else STATUS=RESFIX_FAIL; fi

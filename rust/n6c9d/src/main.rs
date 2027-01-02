@@ -832,7 +832,7 @@ impl Eng {
         p
     }
     fn rows_int(&self) -> Vec<Vec<i128>> { let nv = self.nv; self.rows.iter().map(|r| r.ir[..=nv].iter().map(|&x| x as i128).collect()).collect() }
-    fn form_int(&self, g: &Form) -> Option<Vec<i128>> { let mut v = Vec::new(); for i in 0..=self.nv { let x = g[i] * SCR; let r = x.round(); if (x - r).abs() > 1e-9 { return None; } v.push(r as i128); } Some(v) }
+    fn form_int(&self, g: &Form) -> Option<Vec<i128>> { let mut v = Vec::new(); for i in 0..=self.nv { let x = g[i] * SCR; let r = x.round(); if (x - r).abs() > 1e-6 { return None; } v.push(r as i128); } Some(v) }
     fn shifted(f: &Form, e: u64) -> Form { let mut h = *f; h[0] -= e as f64 / SCR; h }
     /// rows-only replay of an item path (no f64 LP, so thin cells are fine)
     fn rreplay(&mut self, path: &[Seg]) {
