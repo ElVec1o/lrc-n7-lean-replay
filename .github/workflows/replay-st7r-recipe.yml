@@ -367,6 +367,7 @@ jobs:
           LEANFL: ${{ matrix.job.lf }}
           PIPE: ${{ matrix.job.pipe }}
           KC2PAR: ${{ matrix.job.kp }}
+          ENGINE_REUSE: ${{ matrix.job.er }}   # REUSE_PIPE: plan opts eng=reuse (empty / 0 = production pieces)
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"

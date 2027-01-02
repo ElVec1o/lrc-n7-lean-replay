@@ -50,7 +50,7 @@ def prodjobs(plan, wave, negevery, names=None):
         if names is None and int(t[1]) != wave: continue
         if names is not None and t[0] not in names: continue
         o = dict(x.split('=', 1) for x in t[9].split(';') if '=' in x) if len(t) > 9 else {}
-        jobs.append({'name': t[0], 'ids': t[7], 'id': t[7].split(',')[0], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': o.get('rd', 'rd'), 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'pipe': int(o.get('pipe', 0)), 'su': o.get('su', 'new'), 'kp': o.get('kc2par', 'narrow')})   # KC2_PIPE: opts `rd=kc2` selects the KC2 kernel checker (mixed readers: items it cannot take fall back to rd inside the job)
+        jobs.append({'name': t[0], 'ids': t[7], 'id': t[7].split(',')[0], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': o.get('rd', 'rd'), 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'pipe': int(o.get('pipe', 0)), 'su': o.get('su', 'new'), 'kp': o.get('kc2par', 'narrow'), 'er': 1 if o.get('eng') == 'reuse' else 0})   # KC2_PIPE: opts `rd=kc2` selects the KC2 kernel checker (mixed readers: items it cannot take fall back to rd inside the job)
     assert jobs, 'no jobs for wave %d / names %s in %s' % (wave, names, plan)
     if names is not None:
         if negevery: jobs[0]['negfirst'] = 1
