@@ -798,6 +798,39 @@ static PARMAX: Mutex<[u64; 5]> = Mutex::new([0; 5]);
 
 // ---- FUSED (2026-12-31): one walk; chunk packing deferred until PARMAX is known.  Snapshots are spilled to a temp file (bounded memory) and read back at the end. ----
 static FUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// RULE S (D3 port, KIND2): certificate tokens (F) must have pairwise distinct low 64-bit words (Lean literal hash = low word).  Flag-0 (kind-2) certificates collide; a colliding
+// certificate is replaced by the same certificate scaled by an integer k >= 1 (and padded with zero pairs): the check of fkQ is homogeneous in (d, mu, slack lanes >= 1).
+// Fused mode only: pass 1 collects every certificate occurrence in packing order, plan_assign gives distinct low words (earliest-deadline-first on the scaling room), pass 2 writes them.
+static PLANMODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);   // 0 off, 1 collect, 2 use
+static PLANPOS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SALTMISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SALTSCALED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SALTPLAN: Mutex<Vec<Option<(usize, i128)>>> = Mutex::new(Vec::new());
+struct SaltRec { c: u8, d: i128, len: usize, kcap: i128, mb: u32, ok: bool }
+static SALTREC: Mutex<Vec<SaltRec>> = Mutex::new(Vec::new());
+fn salt_lo(c: u8, d: i128, len: usize, mb: u32, pad: usize, k: i128) -> u64 { (((c as u128) | (((d * k) as u128) << 2) | (((len + pad) as u128) << (2 + mb as usize))) & 0xffff_ffff_ffff_ffffu128) as u64 }
+fn plan_assign(recs: &[SaltRec]) -> Vec<Option<(usize, i128)>> {
+    let mut order: Vec<usize> = (0..recs.len()).filter(|&i| recs[i].ok).collect();
+    order.sort_by_key(|&i| (recs[i].kcap, i));
+    let mut plan: Vec<Option<(usize, i128)>> = vec![None; recs.len()];
+    let mut occ: HashSet<u64> = HashSet::new(); let mut cur: HashMap<(u8, i128, usize, u32), i128> = HashMap::new();
+    for &i in &order {
+        let r = &recs[i];
+        let classes: usize = if 2 + r.mb >= 64 { 1 } else { 1usize << (64 - 2 - r.mb) };
+        let padmax = (classes - 1).min(255usize.saturating_sub(r.len)).min(24);
+        let key = (r.c, r.d, r.len, r.mb);
+        let mut k = *cur.get(&key).unwrap_or(&1);
+        let mut advancing = true;
+        while k <= r.kcap {
+            let mut free_pad: Option<usize> = None; let mut all_occ = true;
+            for pad in 0..=padmax { let lo = salt_lo(r.c, r.d, r.len, r.mb, pad, k); if !occ.contains(&lo) { if free_pad.is_none() { free_pad = Some(pad); } all_occ = false; } }
+            if all_occ { if advancing { cur.insert(key, k + 1); } k += 1; continue; }
+            advancing = false;
+            if let Some(pad) = free_pad { occ.insert(salt_lo(r.c, r.d, r.len, r.mb, pad, k)); plan[i] = Some((pad, k)); break; }
+        }
+    }
+    plan
+}
 static NEEDONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 struct Deferred { out: String, name: String, id: u64, rows: Vec<F>, nv: usize, toks: Vec<i128>, nodes: u64, pc: Vec<PCert>, pl: Vec<PLem>, ps: Vec<Vec<u32>>, ptl: Vec<Vec<F>>, maxc: u64, maxm: u64, ih: u64 }
 struct Meta { off: u64, len: u64 }
@@ -858,6 +891,22 @@ fn flush_deferred() -> (u64, u64, usize) {
     { let mut g = PARFIX.lock().unwrap(); if g.is_none() { *g = Some(pf); } }
     let n = sp.metas.len() as u64; let mut tt = 0u64; let mut mt = 0usize;
     use std::os::unix::fs::FileExt;
+    if RENONCE.load(std::sync::atomic::Ordering::Relaxed) {
+        PLANMODE.store(1, std::sync::atomic::Ordering::Relaxed);
+        for m in &sp.metas {
+            let mut buf = vec![0u8; m.len as usize]; data.read_exact_at(&mut buf, m.off).unwrap();
+            let d = de(&buf);
+            *PCERTS.lock().unwrap() = d.pc; *PLEMS.lock().unwrap() = d.pl; *PSLOTS.lock().unwrap() = d.ps; *PTL.lock().unwrap() = d.ptl;
+            MAXC.store(d.maxc, std::sync::atomic::Ordering::Relaxed); MAXM.store(d.maxm, std::sync::atomic::Ordering::Relaxed); ITEMHOLES.store(d.ih, std::sync::atomic::Ordering::Relaxed);
+            write_chunk(&d.out, &d.name, d.id, &d.rows, d.nv, &d.toks, d.nodes);
+        }
+        let plan = plan_assign(&SALTREC.lock().unwrap());
+        let (np, nn) = (plan.iter().filter(|x| x.is_some()).count(), plan.len());
+        let nsc = plan.iter().filter(|x| matches!(x, Some((p, k)) if *p > 0 || *k > 1)).count();
+        eprintln!("SALTPLAN occurrences {} planned {} unplanned {} scaled {}", nn, np, nn - np, nsc);
+        *SALTPLAN.lock().unwrap() = plan; PLANPOS.store(0, std::sync::atomic::Ordering::Relaxed);
+        PLANMODE.store(2, std::sync::atomic::Ordering::Relaxed);
+    }
     for m in &sp.metas {
         let mut buf = vec![0u8; m.len as usize]; data.read_exact_at(&mut buf, m.off).unwrap();
         let d = de(&buf);
@@ -901,11 +950,17 @@ fn push_cert_v(t: &mut Vec<i128>, c: &Cert, rows: &[F], g: &F, nv: usize, rt: &m
 }
 
 struct DomPlan { astar: Vec<usize>, bstar: Vec<usize>, ia: Vec<usize>, ib: Vec<usize>, p1: Vec<Option<F>>, p2: Vec<Option<F>>, cores: Vec<Vec<F>> }
-struct Plan { empty: bool, facets: Vec<(usize, [Option<F>; 3])>, dom: Option<DomPlan> }
+struct Plan { empty: bool, facets: Vec<(usize, [Option<F>; 3])>, dom: Option<DomPlan>, k2: bool }
+static K2SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static K2NODES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static F0SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static F0FB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static F0LEAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static K2CHUNKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DOMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[derive(Default)]
-struct Cnt { nodes: u64, leaves: u64, empty_leaves: u64, lem: u64, lem_cheap: u64, facets: u64, slot_uses: u64, holes: u64, cuts: u64, dead: u64,
+#[derive(Default, Clone)]
+struct Cnt { k2_leaves: u64, k2_facets: u64, nodes: u64, leaves: u64, empty_leaves: u64, lem: u64, lem_cheap: u64, facets: u64, slot_uses: u64, holes: u64, cuts: u64, dead: u64,
     dom_leaves: u64, asz: [u64; 8], bsz: [u64; 8], dom_fail: u64, close1: u64, close2: u64, k_hist: [u64; 8], lem_by_k: [u64; 8], leaves_by_k: [u64; 8], kmax: usize, kalive_sum: u64, lemma_forms_leaf: u64, rd_leaves: u64, rd_fallback: u64 }
 
 struct Gx<'a> {
@@ -954,7 +1009,7 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
     let mut fi = vec![vec![None; n1]; n1]; { let mut c = nval; for a in 0..n1 { for b in 0..n1 { if a == b && jz { continue; } fi[a][b] = Some(c); c += 1; } } if c != fs.len() { return Err("facet count mismatch".into()); } }
     // empty cell?
     for i in 0..fs.len() { if cuts.contains(&i) || lin_zero(&fs[i]) { continue; }
-        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, facets: vec![], dom: None }); } _ => {} }
+        match try_prove(rows, &fs[i], nv, &mut gx.lc, true, &mut piv) { Some(99) => { gx.piv += piv; return Ok(Plan { empty: true, facets: vec![], dom: None, k2: false }); } _ => {} }
         break; }
     let mut dl = vec![vec![false; n1]; n1]; let mut du = vec![vec![false; n1]; n1];
     for a in 0..n1 { for b in 0..n1 { if a == b { continue; }
@@ -995,12 +1050,12 @@ fn analyze_leaf(gx: &mut Gx, rows: &Vec<F>, ids: &Vec<u64>, fs: &Vec<F>, cuts: &
                 gx.c.lemma_forms_leaf += forms.len() as u64; gx.c.rd_leaves += 1;
                 for g in forms { let r = min_prefix(gx, rows, &g).max(gx.n0); let id = if r == 0 { 0 } else { ids[r - 1] }; if gx.placed.insert((g, id)) { gx.place.entry(id).or_default().push(g); } }
                 gx.piv += piv;
-                return Ok(Plan { empty: false, facets: vf, dom: Some(DomPlan { astar: astar.clone(), bstar: bstar.clone(), ia, ib, p1, p2, cores }) });
+                return Ok(Plan { empty: false, facets: vf, dom: Some(DomPlan { astar: astar.clone(), bstar: bstar.clone(), ia, ib, p1, p2, cores }), k2: false });
             }
         }
         gx.c.rd_fallback += 1;
     }
-    let mut plan = Plan { empty: false, facets: vec![], dom: None };
+    let mut plan = Plan { empty: false, facets: vec![], dom: None, k2: false };
     let mut where_ab: Vec<Option<(usize, usize)>> = vec![None; fs.len()];
     for a in 0..n1 { for b in 0..n1 { if let Some(i) = fi[a][b] { where_ab[i] = Some((a, b)); } } }
     for i in 0..fs.len() { if cuts.contains(&i) { continue; }
@@ -1039,8 +1094,13 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
         1 => {
             gx.nodes_in_chunk += 1;
             if emit { gx.c.nodes += 1; }
+            let p_wit0 = rd.p;
             let (fs, wt, parts) = read_wit(gx.st, rd)?;
-            let pa = match parts { Some(p) => p, None => return Err("kind != 0 witness: not supported by the lemma leaf".into()) };
+            // KIND2: a kind-2 witness (cluster list) has no kind-0 parts; its leaf is the flag-0 leaf (leafQ, one certificate per uncut facet). A chunk holding one is
+            // converted with the legacy flag-4 leaves for its kind-0 nodes (no dominance flag 6) and written with a `kind2 N` line: rhtools mkmod then uses chunk_closedRH4.
+            let pa_o: Option<Parts0> = parts;
+            if pa_o.is_none() && gx.mode == 1 && std::env::var("K2LOG").is_ok() { eprintln!("K2NODE off {} end {} lid {}", p_wit0, rd.p, wt[1]); }
+            if pa_o.is_none() { K2SEEN.store(true, std::sync::atomic::Ordering::Relaxed); if emit { K2NODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } }
             for f in &fs { track(f); }
             if emit { toks.push(1); if DICTON.load(std::sync::atomic::Ordering::Relaxed) { let j = dict_index(&wt); toks.push(j as i128); } else { toks.extend(wt.iter()); } }
             let base = rows.len(); let mut cuts: Vec<usize> = Vec::new(); let mut lastrow: Option<F> = None;
@@ -1097,17 +1157,34 @@ fn walk(gx: &mut Gx, bufi: usize, rd: &mut Rd, rows: &mut Vec<F>, ids: &mut Vec<
                         }
                         if flag != 0 { return Err("bad close flag".into()); }
                         if gx.mode == 1 {
-                            let plan = analyze_leaf(gx, rows, ids, &fs, &cuts, &pa)?;
+                            let plan = match &pa_o {
+                                Some(pa) => match analyze_leaf(gx, rows, ids, &fs, &cuts, pa) {
+                                    Ok(p) => p,
+                                    // F0FB: a kind-0 leaf whose lemma forms cannot be proved on the leaf cell takes the flag-0 leaf (one certificate per uncut facet, leafQ), like a kind-2 leaf; its chunk is then checked by chunk_closedRH4
+                                    Err(e) if e == "lemma form not provable on the leaf cell" && F0FB.load(std::sync::atomic::Ordering::Relaxed) => { F0SEEN.store(true, std::sync::atomic::Ordering::Relaxed); if std::env::var("K2LOG").is_ok() { eprintln!("F0FB leaf at rd.p {}", rd.p); } Plan { empty: false, facets: vec![], dom: None, k2: true } }
+                                    Err(e) => return Err(e),
+                                },
+                                None => Plan { empty: false, facets: vec![], dom: None, k2: true } };
                             gx.plans.push(plan);
                         } else {
-                            gx.c.leaves += 1; gx.c.leaves_by_k[(pa.lows.len() - 1).min(7)] += 1;
-                            let (pempty, pfac, pdom) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.facets.clone(), p.dom.as_ref().map(|d| (d.astar.clone(), d.bstar.clone(), d.ia.clone(), d.ib.clone(), d.p1.clone(), d.p2.clone(), d.cores.clone()))) }; gx.leafctr += 1;
-                            if pempty {
+                            gx.c.leaves += 1;
+                            let (pempty, pk2, pfac, pdom) = { let p = &gx.plans[gx.leafctr]; (p.empty, p.k2, p.facets.clone(), p.dom.as_ref().map(|d| (d.astar.clone(), d.bstar.clone(), d.ia.clone(), d.ib.clone(), d.p1.clone(), d.p2.clone(), d.cores.clone()))) }; gx.leafctr += 1;
+                            if pk2 {
+                                if pa_o.is_some() { F0LEAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+                                // flag-0 leaf: one certificate token per facet that was not cut (leafQ / fkQ), against the current rows (as GEN_M23 / ST7R_K2 wconv2k)
+                                gx.c.k2_leaves += 1;
+                                toks.push(3); toks.push(0);
+                                for i in 0..fs.len() { if cuts.contains(&i) { continue; }
+                                    let c = prove_cert(rows, &fs[i], nv, &mut gx.stats, true)?;
+                                    push_cert_v(toks, &c, rows, &fs[i], nv, &mut gx.rt)?; gx.c.k2_facets += 1; }
+                            } else if pempty {
+                                let pa = pa_o.as_ref().unwrap(); gx.c.leaves_by_k[(pa.lows.len() - 1).min(7)] += 1;
                                 gx.c.empty_leaves += 1;
                                 let (dd, mu) = prove_empty2(rows, nv).ok_or("empty leaf: no emptiness certificate")?;
                                 let c = Cert { c: 2, d: dd, mu: sparse_of(&mu) };
                                 toks.push(3); toks.push(5); push_cert_v(toks, &c, rows, &zero(), nv, &mut gx.rt)?;
                             } else {
+                                let pa = pa_o.as_ref().unwrap(); gx.c.leaves_by_k[(pa.lows.len() - 1).min(7)] += 1;
                                 let klen = gx.kst.len(); let mut digits: Vec<u32> = vec![];
                                 if let Some((astar, bstar, ia, ib, p1, p2, cores)) = &pdom {
                                     let slot = |gx: &Gx, g: &Option<F>| -> Result<u32, String> { match g { None => Ok(0), Some(g) => { let pos = gx.kst.iter().rposition(|x| x == g).ok_or("lemma form not in K at the leaf")?; let s = (klen - pos) as u32; if s > 65535 { return Err("slot too large".into()); } Ok(s) } } };
@@ -1175,7 +1252,7 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
         if (w as u64) > pf[0] || (l as u64) != pf[1] || (be as u64) > pf[2] || (mb as u64) > pf[3] || (ib as u64) > pf[4] { eprintln!("LANE OVERFLOW chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf); println!("ERROR lane overflow {}", name); std::process::exit(3); }
         w = pf[0] as u32; (pf[2] as u32, pf[3] as u32, pf[4] as u32)
     } else { (be, mb, ib) };
-    { let mut g = PARSEEN.lock().unwrap(); *g.get_or_insert_with(Default::default).entry([w as u64, l as u64, be as u64, mb as u64, ib as u64]).or_insert(0) += 1; }
+    if PLANMODE.load(std::sync::atomic::Ordering::Relaxed) != 1 { let mut g = PARSEEN.lock().unwrap(); *g.get_or_insert_with(Default::default).entry([w as u64, l as u64, be as u64, mb as u64, ib as u64]).or_insert(0) += 1; }
     let pb = ib + mb;
     let mut s = String::new();
     s.push_str(&format!("id {}\nnodes {}\npar {} {} {} {} {}\nrows {}\n", id, nodes, w, l, be, mb, ib, rows.len()));
@@ -1196,7 +1273,25 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
         f
     };
     let mut tk: Vec<String> = Vec::new();
+    let pmode = PLANMODE.load(std::sync::atomic::Ordering::Relaxed);
+    let kcap_of = |c: &PCert, mx: i128| -> i128 {
+        let hr = if mx == 0 { 1i128 << 40 } else { ((1i128 << mb) - 1) / mx };
+        let nmax: i128 = c.nvec.iter().skip(1).map(|x| x.abs()).max().unwrap_or(0);
+        let hn = if nmax == 0 { 1i128 << 40 } else { ((1i128 << (w - 6).min(120)) - 1) / nmax };
+        hr.min(hn).max(1).min(1 << 20)
+    };
+    let k2n: u64 = toks.iter().filter(|&&t| t >= (1i128 << 72) && t < (1i128 << 73)).map(|&t| (t - (1i128 << 72)) as u64).sum();
     for &t in toks {
+        if t >= (1i128 << 72) && t < (1i128 << 73) { continue; }   // KIND2 marker (count of kind-2 witnesses of the chunk)
+        if pmode == 1 {   // Rule S plan, pass 1: record the certificate occurrences only (no nonce drawn, nothing written)
+            if t >= (1i128 << 100) && t < (1i128 << 101) {
+                let c = &pc[(t - (1i128 << 100)) as usize];
+                let mx: i128 = c.mu.iter().map(|p| p.1.abs()).max().unwrap_or(0).max(c.d.abs());
+                let ok = mb >= 54 && mb <= 100 && c.d > 0 && mx > 0 && fnat(c).bits() >= 72;
+                SALTREC.lock().unwrap().push(SaltRec { c: c.c, d: c.d, len: c.mu.len(), kcap: kcap_of(c, mx), mb, ok });
+            }
+            continue;
+        }
         if t >= (1i128 << 103) {
             let snap = &ptl[(t - (1i128 << 103)) as usize];
             let mut tt = BigUint::from(0u32);
@@ -1220,9 +1315,22 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
             tk.push(format!("0x{:x}", h));
         } else if t >= (1i128 << 100) {
             let c = &pc[(t - (1i128 << 100)) as usize];
+            if pmode == 2 {
+                let idx = PLANPOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some((pad, k)) = SALTPLAN.lock().unwrap()[idx] {
+                    if pad > 0 || k > 1 {
+                        let mut mu2: Vec<(usize, i128)> = c.mu.iter().map(|&(j, m)| (j, m * k)).collect(); for _ in 0..pad { mu2.push((0, 0)); }
+                        let cs = PCert { c: c.c, d: c.d * k, mu: mu2, nvec: c.nvec.iter().map(|&x| x * k).collect() };
+                        let f = fnat(&cs); assert!(f.iter_u64_digits().next().unwrap_or(0) == salt_lo(c.c, c.d, c.mu.len(), mb, pad, k), "salt: low word mismatch");
+                        SALTSCALED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        tk.push(format!("0x{:x}", f)); continue;
+                    }
+                } else { SALTMISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+            }
             tk.push(format!("0x{:x}", fnat(c)));
         } else { tk.push(t.to_string()); }
     }
+    if pmode == 1 { return (w, 0); }
     if AUDIT.load(std::sync::atomic::Ordering::Relaxed) {
         let mut g = LOWSEEN.lock().unwrap(); let e = g.get_or_insert_with(|| (HashSet::new(), 0, 0));
         for t in &tk { if t.len() > 18 { let hex = &t[2..]; let lowhex = if hex.len() > 16 { &hex[hex.len() - 16..] } else { hex }; let v = u64::from_str_radix(lowhex, 16).unwrap(); e.1 += 1; e.0.insert(v); } }
@@ -1231,7 +1339,8 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
     s.push_str(&format!("toks {}\n", tk.len()));
     s.push_str(&tk.join(" ")); s.push('\n');
     { let hs: Vec<String> = toks.iter().filter(|&&t| t >= (1i128 << 70) && t < (1i128 << 71)).map(|&t| format!("{}", t - (1i128 << 70))).collect();
-      s.push_str(&format!("holes {} {}\niholes {}\n", hs.len(), hs.join(" "), ITEMHOLES.load(std::sync::atomic::Ordering::Relaxed))); }
+      s.push_str(&format!("holes {} {}\niholes {}\n", hs.len(), hs.join(" "), ITEMHOLES.load(std::sync::atomic::Ordering::Relaxed)));
+      if k2n > 0 { s.push_str(&format!("kind2 {}\n", k2n)); } }
     std::fs::write(format!("{}/{}.qchunk", out, name), s).unwrap();
     (w, tk.len())
 }
@@ -1247,6 +1356,7 @@ fn main() {
     let sel = get("pieces").unwrap_or("seed".to_string());
     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
     if get("rd").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("f0fb").map_or(false, |v| v == "0") { F0FB.store(false, std::sync::atomic::Ordering::Relaxed); }
     if get("audit").is_some() { AUDIT.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("fused").is_some() { FUSED.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("nowrite").is_some() { NOWRITE.store(true, std::sync::atomic::Ordering::Relaxed); }
@@ -1275,17 +1385,29 @@ fn main() {
             PCERTS.lock().unwrap().clear(); PLEMS.lock().unwrap().clear(); PSLOTS.lock().unwrap().clear(); PTL.lock().unwrap().clear();
             MAXC.store(0, std::sync::atomic::Ordering::Relaxed); MAXM.store(0, std::sync::atomic::Ordering::Relaxed);
             // ---- pass 1 ----
+            K2SEEN.store(false, std::sync::atomic::Ordering::Relaxed); F0SEEN.store(false, std::sync::atomic::Ordering::Relaxed); K2NODES.store(0, std::sync::atomic::Ordering::Relaxed);
+            let cnt_save = gx.c.clone(); let dom_save = DOMON.load(std::sync::atomic::Ordering::Relaxed);
             gx.mode = 1; gx.nodes_in_chunk = 0; gx.idc = 0; gx.n0 = job.rows.len(); gx.place.clear(); gx.placed.clear(); gx.plans.clear(); gx.leafctr = 0; gx.kst.clear(); gx.stats.gen += 1;
             { let mut rows = job.rows.clone(); let mut ids: Vec<u64> = vec![0; rows.len()]; let mut rd = Rd { b: &bufcopy, p: job.off }; let mut toks = vec![];
               if let Err(e) = walk(&mut gx, job.buf, &mut rd, &mut rows, &mut ids, &mut toks) { println!("ERROR pass1 piece {:016x} chunk {}: {}", pid, job.id, e); errs += 1; continue; } }
+            // KIND2: a chunk with a kind-2 witness is checked by chunk_closedRH4 (no dominance flag 6): redo the analysis with the dominance leaf off
+            let chunk_k2 = K2SEEN.load(std::sync::atomic::Ordering::Relaxed) || F0SEEN.load(std::sync::atomic::Ordering::Relaxed);
+            if chunk_k2 && dom_save {
+                DOMON.store(false, std::sync::atomic::Ordering::Relaxed); gx.c = cnt_save;
+                gx.mode = 1; gx.nodes_in_chunk = 0; gx.idc = 0; gx.n0 = job.rows.len(); gx.place.clear(); gx.placed.clear(); gx.plans.clear(); gx.leafctr = 0; gx.kst.clear(); gx.stats.gen += 1;
+                let mut rows = job.rows.clone(); let mut ids: Vec<u64> = vec![0; rows.len()]; let mut rd = Rd { b: &bufcopy, p: job.off }; let mut toks = vec![];
+                if let Err(e) = walk(&mut gx, job.buf, &mut rd, &mut rows, &mut ids, &mut toks) { DOMON.store(dom_save, std::sync::atomic::Ordering::Relaxed); println!("ERROR pass1b piece {:016x} chunk {}: {}", pid, job.id, e); errs += 1; continue; }
+            }
             // ---- pass 2 ----
             gx.mode = 2; gx.nodes_in_chunk = 0; gx.idc = 0; gx.leafctr = 0; gx.kst.clear(); gx.stats.gen += 1; ITEMHOLES.store(0, std::sync::atomic::Ordering::Relaxed);
             let nodes0 = gx.c.nodes;
             let mut rows = job.rows.clone(); let mut ids: Vec<u64> = vec![0; rows.len()]; let mut rd = Rd { b: &bufcopy, p: job.off }; let mut toks: Vec<i128> = vec![];
             let r0 = emit_lemmas(&mut gx, 0, &rows, &mut toks);
             let r = r0.and_then(|_| walk(&mut gx, job.buf, &mut rd, &mut rows, &mut ids, &mut toks));
+            DOMON.store(dom_save, std::sync::atomic::Ordering::Relaxed);
             if let Err(e) = r { println!("ERROR pass2 piece {:016x} chunk {}: {}", pid, job.id, e); errs += 1; continue; }
             if gx.leafctr != gx.plans.len() { println!("ERROR leaf count differs between passes"); errs += 1; continue; }
+            if chunk_k2 { let k = K2NODES.load(std::sync::atomic::Ordering::Relaxed); toks.push((1i128 << 72) + k as i128); K2CHUNKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
             nchunks += 1;
             let (_, nt) = emit_chunk(&out, &format!("c{}_{:016x}_{}", emitted, pid, job.id), job.id, &job.rows, hdr.nv, &toks, gx.c.nodes - nodes0);
             emitted += 1; tot_toks += nt as u64; max_toks = max_toks.max(nt);
@@ -1294,7 +1416,7 @@ fn main() {
     if FUSED.load(std::sync::atomic::Ordering::Relaxed) { let t_f = std::time::Instant::now(); let (n, tt, mt) = flush_deferred(); tot_toks += tt; max_toks = max_toks.max(mt); eprintln!("FUSED packed {} chunks in {:.1} s", n, t_f.elapsed().as_secs_f64()); }
     let secs = t_start.elapsed().as_secs_f64(); let c = &gx.c;
     println!("chunks {} maxnodes {} total_tokens {} max_chunk_tokens {} errors {} secs {:.1}", nchunks, maxnodes, tot_toks, max_toks, errs, secs);
-    println!("close1 {} close2 {} rd_leaves {} rd_fallback {}", c.close1, c.close2, c.rd_leaves, c.rd_fallback); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
+    println!("close1 {} close2 {} rd_leaves {} rd_fallback {}", c.close1, c.close2, c.rd_leaves, c.rd_fallback); println!("RULE-S scaled {} salt-misses {}", SALTSCALED.load(std::sync::atomic::Ordering::Relaxed), SALTMISS.load(std::sync::atomic::Ordering::Relaxed)); println!("KIND2 chunks {} flag0_leaves {} (of which kind-0 fallback leaves F0FB {}) flag0_facets {}", K2CHUNKS.load(std::sync::atomic::Ordering::Relaxed), c.k2_leaves, F0LEAVES.load(std::sync::atomic::Ordering::Relaxed), c.k2_facets); println!("nodes {} leaves {} empty_leaves {} cuts {} dead {} holes {} | lemma tokens {} ({:.2}/leaf, cheap(<=1 mult) {}) | facets {} (slot uses {}) | dom_leaves {} |A*| {:?} |B*| {:?} dom_fail {} | leaves_by_k {:?} | mean K len at leaf {:.1}",
         c.nodes, c.leaves, c.empty_leaves, c.cuts, c.dead, c.holes, c.lem, c.lem as f64 / c.leaves.max(1) as f64, c.lem_cheap, c.facets, c.slot_uses, c.dom_leaves, c.asz, c.bsz, c.dom_fail, c.leaves_by_k, c.kalive_sum as f64 / (c.leaves - c.empty_leaves).max(1) as f64);
     println!("round-trip: certificates decoded and re-verified {} ; outside the lane bounds {} ; pass-1 lp pivots {}", gx.rt.0, gx.rt.1, gx.piv);
     println!("PARMAX {:?}", *PARMAX.lock().unwrap());
