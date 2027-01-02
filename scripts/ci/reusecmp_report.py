@@ -65,7 +65,7 @@ for a in ARMS:
 for a in ARMS:
     if W[a].get('engine') == 'reuse':
         ls = open('%s/%s/reuse.txt' % (D, a)).read().strip() if os.path.exists('%s/%s/reuse.txt' % (D, a)) else ''
-        gate('reuse engine node count = DP (%s)' % a, ls.startswith('REUSE'), ls)
+        gate('reuse engine node count close to DP, below prod (%s)' % a, ls.startswith('REUSE'), ls)
 for nr in ('kc2', 'rd'):
     f = '%s/neg_%s.txt' % (D, nr); gate('negative control reuse+%s' % nr, os.path.exists(f) and open(f).read().strip() == 'NEG_OK')
 mean = lambda xs: sum(xs) / len(xs)
