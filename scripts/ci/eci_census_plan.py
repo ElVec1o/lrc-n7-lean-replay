@@ -32,6 +32,8 @@ out_rows.append(('test30', 3, ov + u_norm + u_bad, 0.0, 1200, 2400))   # thr 3 w
 out_rows.append(('blocker', 1, [BLOCK], 0.0, 14400, 20400))
 for n, thr, ids, c in pack(bad, 'bad', 2, 2 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 7200, 20400))
 for n, thr, ids, c in pack(norm, 'norm', 2, 2 * 2.5 * 3600): out_rows.append((n, thr, ids, c, 7200, 20400))
+roots = [i for n, thr, ids, c, w, t in out_rows if n != 'test30' for i in ids]
+assert sorted(roots) == sorted(r[0] for r in unp), 'every unprocessed item must be the root of exactly one production shard'
 with open(out, 'w') as f:
     f.write('shard\tthr\twall_s\tceil_mb\ttmo_s\test_h\tids\n')
     for n, thr, ids, c, wall, tmo in out_rows:

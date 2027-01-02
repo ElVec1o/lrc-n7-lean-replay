@@ -358,6 +358,7 @@ jobs:
           MODE: ${{ matrix.job.mode }}
           NAME: ${{ matrix.job.name }}
           CEIL_MB: ${{ matrix.job.ceil }}
+          PIECE_TMO_S: ${{ (matrix.job.mode == 'piece' && matrix.job.wall > 0) && matrix.job.wall || '' }}
         shell: bash
         run: |
           if [ "$MODE" = census ]; then export RESUME_DIR="$PWD/out/resume"; fi

@@ -22,8 +22,9 @@ if mode == 'census':
         r = by[n]; jobs.append({'mode': 'census', 'name': n, 'thr': int(r[1]), 'wall': int(r[2]), 'ceil': int(r[3])})
 elif mode == 'piece':
     for n in names(rest):
+        n, _, tmo = n.partition('@')   # ID@SECONDS : hard time limit of the engine step (default 10800)
         assert len(n) == 16 and all(c in '0123456789abcdef' for c in n), 'bad id %s' % n
-        jobs.append({'mode': 'piece', 'name': n, 'thr': 1, 'wall': 0, 'ceil': 14000})
+        jobs.append({'mode': 'piece', 'name': n, 'thr': 1, 'wall': int(tmo or 0), 'ceil': 14000})
 else:
     sys.exit('unknown selection %r' % sel)
 assert jobs, 'nothing selected'
