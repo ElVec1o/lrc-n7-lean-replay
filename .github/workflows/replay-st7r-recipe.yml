@@ -282,13 +282,17 @@ jobs:
             /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/lanecmp.sh "${{ matrix.job.ids }}" 2>&1 | tee out-job.log
             exit "${PIPESTATUS[0]}"
           fi
+          if [ "${{ matrix.job.cmp }}" = 2 ]; then   # CHUNK_SIZE comparison: chunk sizes of one item on one runner
+            /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/chunkcmp.sh "${{ matrix.job.ids }}" "${{ matrix.job.arms }}" 2>&1 | tee out-job.log
+            exit "${PIPESTATUS[0]}"
+          fi
           if [ -n "${{ matrix.job.ids }}" ]; then   # production job: a list of items
             /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_prod_job_pool.sh "${{ matrix.job.name }}" "${{ matrix.job.ids }}" "${{ matrix.job.w }}" "${{ matrix.job.negfirst }}" 2>&1 | tee out-job.log
             exit "${PIPESTATUS[0]}"
           fi
           /usr/bin/time -f 'whole_step wall %e user %U sys %S maxrss_kb %M' bash scripts/ci/st7r_job2.sh "${{ matrix.job.id }}" "${{ matrix.job.w }}" "${{ matrix.job.neg }}" 2>&1 | tee out-job.log
       - name: production job must have produced its result table
-        if: ${{ always() && matrix.job.ids != '' && matrix.job.cmp != 1 }}
+        if: ${{ always() && matrix.job.ids != '' && matrix.job.cmp != 1 && matrix.job.cmp != 2 }}
         shell: bash
         run: test -s "out/prod/${{ matrix.job.name }}/results.tsv" && wc -l "out/prod/${{ matrix.job.name }}/results.tsv"
       - uses: actions/upload-artifact@v4
@@ -315,6 +319,7 @@ jobs:
             out/prod/${{ matrix.job.name }}/pool_stats.txt
             out/prod/${{ matrix.job.name }}/pool.log
             out/lanecmp
+            out/chunkcmp
           overwrite: true
           if-no-files-found: warn
           retention-days: 90

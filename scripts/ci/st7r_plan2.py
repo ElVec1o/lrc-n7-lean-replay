@@ -52,6 +52,11 @@ LANECMP_IDS = 'e5dc3984eb7aee77,8520bdba9342b8b1,977e022f56cafd84,50b36285f27725
 if len(sys.argv) > 1 and sys.argv[1] == 'lanecmp':
     js = [{'name': 'lanecmp', 'ids': LANECMP_IDS, 'id': LANECMP_IDS.split(',')[0], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'rd', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'cmp': 1}]
     print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
+# CHUNK_SIZE (2027-01-02): `chunkcmp:ITEM16:ARM,ARM,...` = ONE job, scripts/ci/chunkcmp.sh: the same item replayed with different converter maxnodes / SPLITN on one runner (arm NAME or NAME:MAXN:SPLITN, NAME=mnK means MAXN=K, SPLITN=40)
+if len(sys.argv) > 1 and sys.argv[1].startswith('chunkcmp:'):
+    f = sys.argv[1].split(':', 2)
+    js = [{'name': 'chunkcmp', 'ids': f[1], 'id': f[1], 'arms': f[2], 'w': 3, 'sp': 40, 'tp': 0, 'np': 0, 'neg': 0, 'rd': 'rd', 'fu': 1, 'as': 0, 'mn': 200, 'lf': '', 'negfirst': 0, 'cmp': 2}]
+    print('jobs=' + json.dumps(js, separators=(',', ':'))); print('n=1'); sys.exit(0)
 sel = sys.argv[1] if len(sys.argv) > 1 else 'all'
 if sel.startswith('prod:'):
     f = sel.split(':'); js = prodjobs(f[1], int(f[2]), int(f[3]) if len(f) > 3 else 1)
