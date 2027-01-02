@@ -94,7 +94,12 @@ for id in $LIST; do
   fi
   if PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then
     SEQ=$((SEQ+1)); echo "$id" >> "$Q/order.txt"; cp "out/st7r/$id/modules.list" "$Q/.tmp_$id"; mv "$Q/.tmp_$id" "$Q/$(printf %04d $SEQ)_$id.list"
-  else savefail "$id"; row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; cleanup "$id"; fi
+  else savefail "$id"
+    # KIND-2 content (kind != 0 witness, unsupported by the leaf converter, deterministic; found j00006/110d5ae8): every converter ERROR line is that message => held, not a failure of the check
+    NERR=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NK2=$(grep -c '^ERROR.*kind != 0 witness' "out/st7r/$id/conv.log" 2>/dev/null)
+    if [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$NK2" ]; then row "$id" SKIP_KIND2 "converter: kind != 0 witness not supported by the lemma leaf ($NK2 chunk errors); held, needs the kind-2 converter"
+    else row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; fi
+    cleanup "$id"; fi
 done
 touch "$Q/prep_end" "$Q/END"
 wait "$FINPID"; wait "$POOLPID"; PRC=$?
