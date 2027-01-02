@@ -1,0 +1,2 @@
+job	wave	planned_s	expected_s	nodes	n_items	kinds	ids	synthetic	opts
+k00017	2	10798	9068	635592	10	leaf:10	6e88f0c44fbdc423,267cc021f8e1e1bc,818f80198ebefa67,19e215f087c6a191,272e33fe4cea689c,78adbd87b0a91112,a364a34a512153d4,bac1a1eec046452b,6140215a9c2cf55c,970b382df88e9883	0	pipe=1;su=new;rd=kc2;kc2par=wide

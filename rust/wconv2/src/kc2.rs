@@ -12,7 +12,13 @@ use num_traits::{One, Zero};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-pub const W: usize = 88; pub const L: usize = 13; pub const BE: usize = 12; pub const MB: usize = 54; pub const IB: usize = 7;
+// Par (W L BE MB IB): runtime selectable among the Pars that have a Lean soundness instance (ROUND7/KC2_PIPE): NARROW = KC2.PAR (88 13 12 54 7, ParFinal), WIDE = KC2.PAR2 (ParWide.lean).  Default NARROW.
+pub const NARROW: [usize; 5] = [88, 13, 12, 54, 7];
+pub const WIDE: [usize; 5] = [88, 13, 13, 59, 7];
+static PARV: std::sync::OnceLock<[usize; 5]> = std::sync::OnceLock::new();
+pub fn set_par(p: [usize; 5]) -> Result<(), String> { if p != NARROW && p != WIDE && std::env::var("KC2_PARANY").is_err() { return Err(format!("kc2: Par {:?} has no Lean soundness instance (supported: {:?}, {:?})", p, NARROW, WIDE)); } PARV.set(p).ok(); if *PARV.get().unwrap() != p { return Err("kc2: Par already fixed differently".into()); } Ok(()) }
+pub fn par() -> [usize; 5] { *PARV.get_or_init(|| NARROW) }
+fn pw() -> usize { par()[0] } fn pl() -> usize { par()[1] } fn pbe() -> usize { par()[2] } fn pmb() -> usize { par()[3] } fn pib() -> usize { par()[4] }
 const HN: usize = 7; const HSC: u64 = 9;
 pub const WINS: [(i64, i64, i64); 13] = [(1,1,8),(2,1,8),(3,1,8),(4,1,8),(5,-17,-10),(6,-35,-28),(1,10,17),(2,10,17),(3,10,17),(2,-8,-1),(3,-8,-1),(4,-8,-1),(7,-53,-46)];
 
@@ -32,14 +38,14 @@ pub struct C {
 }
 impl C {
     pub fn new() -> C {
-        let b = BigUint::one() << W; let wl = W * L; let xl = BigUint::one() << wl; let rs = W * (L + 1); let x = BigUint::one() << rs;
+        let (W, L, BE, MB, IB) = (pw(), pl(), pbe(), pmb(), pib()); let b = BigUint::one() << W; let wl = W * L; let xl = BigUint::one() << wl; let rs = W * (L + 1); let x = BigUint::one() << rs;
         let ones = (&xl - 1u32) / (&b - 1u32); let beta = BigUint::one() << BE; let bones = &beta * &ones; let b2ones = &bones * 2u32;
         let hi_g = &ones * (&b - (BigUint::one() << (BE + 1))); let hi_n = &ones * (&b - (BigUint::one() << (W - 6)));
         let hh = BigUint::one() << (W - 1); let hones = &hh * &ones; let bm1 = &b - 1u32; let dm = BigUint::one() << MB; let pb = IB + MB; let pm = BigUint::one() << pb; let im = BigUint::one() << IB;
         let z = &bones + &xl; let qlim = (&beta - 1u32) / 4u32;
         C { b, wl, xl, rs, x, ones, beta, bones, b2ones, hi_g, hi_n, hh, hones, bm1, dm, pb, pm, im, z, qlim }
     }
-    fn unit(&self, t: usize) -> BigUint { BigUint::one() << (W * t) }
+    fn unit(&self, t: usize) -> BigUint { BigUint::one() << (pw() * t) }
     fn add_i(&self, acc: &BigUint, c: i64, un: &BigUint) -> BigUint { if c >= 0 { acc + un * (c as u64) } else { sub(acc, &(un * ((-c) as u64))) } }
 }
 
@@ -194,11 +200,11 @@ pub fn convert(c: &C, ts: &[BigUint], st: &mut Stats) -> Result<Vec<BigUint>, St
 
 // ---------------- reference checker (exact port of kc2.py run2 / fkBad / leafBad) ----------------
 fn fk_bad(c: &C, st: &mut Stats, t: &BigUint, g: &BigUint, f: &BigUint) -> BigUint {
-    let f1 = f >> 2usize; let d = low(&f1, MB); let f2 = &f1 >> MB; let nn = to64(&low(&f2, 8)).unwrap_or(0) as usize; let f3 = &f2 >> 8usize; let n = low(&f3, c.wl); let mut fp = &f3 >> c.wl;
+    let f1 = f >> 2usize; let d = low(&f1, pmb()); let f2 = &f1 >> pmb(); let nn = to64(&low(&f2, 8)).unwrap_or(0) as usize; let f3 = &f2 >> 8usize; let n = low(&f3, c.wl); let mut fp = &f3 >> c.wl;
     let mut q = BigUint::zero();
-    for _ in 0..nn { let p = low(&fp, c.pb); q += (&p >> IB) * digit(t, c.rs, to64(&low(&p, IB)).unwrap() as usize); fp >>= c.pb; }
+    for _ in 0..nn { let p = low(&fp, c.pb); q += (&p >> pib()) * digit(t, c.rs, to64(&low(&p, pib())).unwrap() as usize); fp >>= c.pb; }
     st.pair += nn as u64;
-    let qt = low(&q, c.wl); let s = low(&(&q >> c.wl), W); let sg = &n % &c.bm1; let a1 = &c.beta * &s + &c.hh; let a2 = &c.beta * &d;
+    let qt = low(&q, c.wl); let s = low(&(&q >> c.wl), pw()); let sg = &n % &c.bm1; let a1 = &c.beta * &s + &c.hh; let a2 = &c.beta * &d;
     let v = sub(&sub(&(&d * g + sub(&a1, &a2) * &c.ones + &n), &qt), &sg);
     (g & &c.hi_g) | (&n & &c.hi_n) | ((&v & &c.hones) ^ &c.hones) | (&v >> c.wl) | sub(&a2, &a1) | sub(&BigUint::one(), &d) | (low(f, 2) ^ BigUint::one())
 }
@@ -227,7 +233,7 @@ fn leaf_bad(c: &C, st: &mut Stats, k0: &BigUint, s: &BigUint) -> Result<BigUint,
     let mut wt = wa + (wb << (c.rs * m));
     for t in (0..k).rev() {
         let uu = fld(&sf, cur); cur += 1; let sa = HSC * ((uu + 1) >> 1);
-        let cc = sub(&u((1u64 << BE) + 1 + sa), &u(2 * (uu % 2) * sa)); let sh = W * (t + 1);
+        let cc = sub(&u((1u64 << pbe()) + 1 + sa), &u(2 * (uu % 2) * sa)); let sh = pw() * (t + 1);
         let lt = sub(&sub(&c.z, &(&c.beta << sh)), &(c.unit(HN + t) * jj)) + (&cc << sh);
         let ut = sub(&(&lt + (u(HSC - 2) << sh)), &jf);
         wt += (&lt << (c.rs * (t + 1))) + (&ut << (c.rs * (m + t + 1)));

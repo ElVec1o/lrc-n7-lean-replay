@@ -916,7 +916,7 @@ fn kc2_parse_tok(t: &str) -> num_bigint::BigUint { match t.strip_prefix("0x") { 
 /// convert the RD token strings of one chunk to KC2 token strings; Err(msg) is reported as an ERROR line (the chunk is not written)
 fn kc2_chunk(name: &str, id: u64, tk: &Vec<String>, t0: &num_bigint::BigUint, par: [u64; 5], holes: &Vec<u64>) -> Result<Vec<String>, String> {
     use std::sync::atomic::Ordering::Relaxed;
-    if par != [kc2::W as u64, kc2::L as u64, kc2::BE as u64, kc2::MB as u64, kc2::IB as u64] { return Err(format!("kc2 needs par=88,13,12,54,7 (the Par of KC2.PAR), this chunk has {:?}", par)); }
+    if par != kc2::par().map(|x| x as u64) { return Err(format!("kc2 needs par={:?} (the selected Par), this chunk has {:?}", kc2::par(), par)); }
     let c = kc2::C::new(); let ts: Vec<num_bigint::BigUint> = tk.iter().map(|x| kc2_parse_tok(x)).collect();
     let mut g = KC2ST.lock().unwrap(); let e = g.get_or_insert_with(|| (kc2::Stats::new(), 0, 0, 0.0));
     let mut out = kc2::convert(&c, &ts, &mut e.0).map_err(|m| format!("{} (chunk {})", m, name))?;
@@ -1203,7 +1203,19 @@ fn write_chunk(out: &str, name: &str, id: u64, rows: &Vec<F>, nv: usize, toks: &
     let mut w = (mb + be + 16).max(be + 18).max(16); w = (w + 7) / 8 * 8;
     let l = nv + 1;
     { let mut pm = PARMAX.lock().unwrap(); let need = [w as u64, l as u64, be as u64, mb as u64, ib as u64]; for i in 0..5 { if need[i] > pm[i] { pm[i] = need[i]; } } }
-    if NEEDONLY.load(std::sync::atomic::Ordering::Relaxed) { return (w, 0); }
+    if NEEDONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        // KC2_PIPE: fail fast.  With kc2=1 the Par is fixed (par=...); a chunk whose lanes exceed it can never be packed, so stop the (expensive) walk now instead of after it.
+        if KC2ON.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(pf) = *PARFIX.lock().unwrap() {
+                if (w as u64) > pf[0] || (l as u64) != pf[1] || (be as u64) > pf[2] || (mb as u64) > pf[3] || (ib as u64) > pf[4] {
+                    eprintln!("LANE OVERFLOW (early) chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf);
+                    println!("ERROR lane overflow (early) in chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf);
+                    std::process::exit(3);
+                }
+            }
+        }
+        return (w, 0);
+    }
     let (be, mb, ib) = if let Some(pf) = *PARFIX.lock().unwrap() {
         if (w as u64) > pf[0] || (l as u64) != pf[1] || (be as u64) > pf[2] || (mb as u64) > pf[3] || (ib as u64) > pf[4] { eprintln!("LANE OVERFLOW chunk {}: need w {} l {} be {} mb {} ib {} > fixed {:?}", name, w, l, be, mb, ib, pf); println!("ERROR lane overflow {}", name); std::process::exit(3); }
         w = pf[0] as u32; (pf[2] as u32, pf[3] as u32, pf[4] as u32)
@@ -1293,6 +1305,7 @@ fn main() {
     let sel = get("pieces").unwrap_or("seed".to_string());
     if let Some(v) = get("renonce") { RENONCE.store(true, std::sync::atomic::Ordering::Relaxed); NONCE.store(v.parse::<u64>().unwrap().max(1), std::sync::atomic::Ordering::Relaxed); }
     if get("rd").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); }
+    if get("kc2").is_some() { if let Some(pp) = get("par") { let v: Vec<usize> = pp.split(',').map(|x| x.parse().unwrap()).collect(); if let Err(e) = kc2::set_par([v[0], v[1], v[2], v[3], v[4]]) { eprintln!("{}", e); std::process::exit(2); } } }
     if get("kc2").is_some() { DOMON.store(true, std::sync::atomic::Ordering::Relaxed); KC2ON.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("kc2check").is_some() { KC2CHK.store(true, std::sync::atomic::Ordering::Relaxed); }
     if get("kc2local").is_some() { KC2LOCAL.store(true, std::sync::atomic::Ordering::Relaxed); }

@@ -147,9 +147,9 @@ fn mkmod(args: &[String]) {
     let mut mods: Vec<String> = vec![];
     // READER MODE `RV:<parmod>` (dm argument): the packed verified reader (WLeafRV12 `chunk_closedRV`, no dictionary); the Par definitions live in the
     // separate module RHE.<parmod> (written here); a chunk with kind-2 witnesses (field k2 > 0) falls back to the R4 reader (`chunk_closedRH4`), sound.
-    let rd = dm.starts_with("RD:"); let kc = dm.starts_with("KC:"); let rv = dm.starts_with("RV:") || rd || kc; let rdmod = if kc { "KC2.ParFinal" } else if rd { "WLeafRD2" } else { "WLeafRV12" };
+    let rd = dm.starts_with("RD:"); let kc = dm.starts_with("KC:"); let rv = dm.starts_with("RV:") || rd || kc; let kcwide = kc && par0 == vec![88, 13, 13, 59, 7]; let kcthm = if kcwide { "KC2.chunk_closedKC_PAR2'" } else { "KC2.chunk_closedKC_PAR'" }; let rdmod = if kc { if kcwide { "KC2.ParWide" } else { "KC2.ParFinal" } } else if rd { "WLeafRD2" } else { "WLeafRV12" };
     // KC:<parmod> (KC2_PIPE): the lean kernel checker, theorem KC2.chunk_closedKC_PAR' (St7R only: Par 88 13 12 54 7, H = hdrSt7R by rfl); every chunk must carry the KC2 stream
-    if kc { if par0 != vec![88, 13, 12, 54, 7] { eprintln!("KC: Par {:?} is not 88 13 12 54 7", par0); std::process::exit(10); } }
+    if kc { if par0 != vec![88, 13, 12, 54, 7] && par0 != vec![88, 13, 13, 59, 7] { eprintln!("KC: Par {:?} is neither 88 13 12 54 7 (KC2.PAR) nor 88 13 13 59 7 (KC2.PAR2)", par0); std::process::exit(10); } }
     for c in &cs { if kc != c.kc2 { eprintln!("{}: reader {} but the chunk file says kc2 {}", c.file, dm, c.kc2); std::process::exit(11); } if kc && c.k2 > 0 { eprintln!("KC: kind-2 chunk {}", c.file); std::process::exit(12); } } let parmod = if rv { dm[3..].to_string() } else { String::new() };
     let mut nk2 = 0usize; let mut nrv = 0usize;
     if rv {
@@ -169,7 +169,7 @@ fn mkmod(args: &[String]) {
             if rv {
                 if kc {
                     nrv += 1;
-                    writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  KC2.chunk_closedKC_PAR' hdrSt7R hdrOK_St7R rfl UL hC PAR_L toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr).unwrap();
+                    writeln!(body, "noncomputable def T0_{n} : ℕ := nat_lit {}\n{td}\ntheorem good_{n} (hC : CascOKOn hdrSt7R UL) : Good PAR (GoalW hdrSt7R) T0_{n} :=\n  {kcthm} hdrSt7R hdrOK_St7R rfl UL hC PAR_L toks{n} T0_{n} {} [{hs}]\n    (by decide +kernel) {hch}\n", c.t0, c.nr, kcthm = kcthm).unwrap();
                     continue;
                 }
                 let thm = if c.k2 > 0 { nk2 += 1; "chunk_closedRH4" } else { nrv += 1; if rd { "chunk_closedRD" } else { "chunk_closedRV" } };

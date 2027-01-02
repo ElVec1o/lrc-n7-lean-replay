@@ -249,7 +249,9 @@ jobs:
           grep -h -A3 "depends on axioms" out/logs/LRSpectrumFull.Delta5.N7.KC2.*.log | tee out/kc2-axioms.txt
           ! grep -E "sorryAx|ofReduceBool|trustCompiler|native_decide" out/kc2-axioms.txt
           grep -q "KC2.chunk_closedKC_PAR' depends on axioms: \[propext, Classical.choice, Quot.sound\]" out/kc2-axioms.txt
+          grep -q "KC2.chunk_closedKC_PAR2' depends on axioms: \[propext, Classical.choice, Quot.sound\]" out/kc2-axioms.txt
           test -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/ParFinal.olean
+          test -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/ParWide.olean
           tar czf out/st7r-kc2.tar.gz -C .lake/build/lib/lean LRSpectrumFull/Delta5/N7/KC2
       - uses: actions/upload-artifact@v4
         if: always()
@@ -364,6 +366,7 @@ jobs:
           MAXN: ${{ matrix.job.mn }}
           LEANFL: ${{ matrix.job.lf }}
           PIPE: ${{ matrix.job.pipe }}
+          KC2PAR: ${{ matrix.job.kp }}
         shell: bash
         run: |
           date -u +"job_start %FT%TZ"

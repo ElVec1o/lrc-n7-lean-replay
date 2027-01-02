@@ -14,6 +14,7 @@
 set -uo pipefail
 JOB="$1"; IDS="$2"; WORKERS="${3:-3}"; NEG="${4:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
+export KC2CHECK="${KC2CHECK:-1}" KC2PAR="${KC2PAR:-narrow}"   # KC2_PIPE: the exact reference checker always runs inside the converter (about 3% of the conversion): a chunk that it rejects must fall back to rd BEFORE Lean sees it
 export READER="${READER:-rd}" FUSED="${FUSED:-1}" MAXN="${MAXN:-200}" SPLITN="${SPLITN:-40}" STMTREF="${STMTREF:-data/st7r/stmtref.tsv}" RD_FALLBACK_FATAL="${RD_FALLBACK_FATAL:-0}"
 ENGINE="${ENGINE:-rust/n6c9d/target/release/n6c9d}"; FAILS=0; JOB2="${JOB2:-scripts/ci/st7r_job2p.sh}"   # JOB2 is overridable only to test the driver with a stub
 P="out/prod/$JOB"; mkdir -p "$P" out/gen data/st7r/items
@@ -67,7 +68,8 @@ finisher() {   # post phase of each item, in submission order, when the pool has
       todo=1
       [ -f "$Q/$id.done" ] || break
       cp "$Q/$id.done" "out/st7r/$id/pool.done"
-      if PHASE=post SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 < /dev/null >> "$P/item_$id.log" 2>&1 && grep -q "ST7R ITEM $id cell $JOB PASS" "$P/item_$id.log"; then row "$id" PASS "ok"
+      IR=$(cat "$Q/reader_$id" 2>/dev/null || echo "$READER")   # KC2_PIPE: per-item reader (an item that the KC2 checker cannot take is prepared with rd, see the prep branch)
+      if READER="$IR" PHASE=post SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 < /dev/null >> "$P/item_$id.log" 2>&1 && grep -q "ST7R ITEM $id cell $JOB PASS" "$P/item_$id.log"; then row "$id" PASS "ok reader=$IR"
       else row "$id" FAIL_REPLAY "see item_$id.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; fi
       mkdir -p "$P/keep/$id"; cp out/st7r/$id/{result.tsv,stages.tsv,axioms.txt,hashes.txt,conv.log,mkmod.txt,build.log} "$P/keep/$id/" 2>/dev/null; cp "out/gen/$id/gen.txt" "$P/keep/$id/" 2>/dev/null
       tail -c 3000 "$P/item_$id.log" > "$P/keep/$id/tail.log"; rm -f "$P/item_$id.log" "$P/gen_$id.log"
@@ -92,12 +94,24 @@ for id in $LIST; do
   if [ -f data/st7r/digests.tsv ] && awk -v id="$id" '$1==id{f=1} END{exit !f}' data/st7r/digests.tsv; then
     awk -v id="$id" -v d="$DG" '$1==id{ if ($2==d) ok=1; else bad=1 } END{exit (ok && !bad) ? 0 : 1}' data/st7r/digests.tsv || { row "$id" FAIL_DIGEST "regenerated piece sha16 $DG differs from data/st7r/digests.tsv"; echo "$id" >> "$Q/fails"; cleanup "$id"; continue; }
   fi
-  if PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then
+  echo "$READER" > "$Q/reader_$id"; PREPOK=0
+  if READER="$READER" PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then PREPOK=1
+  elif [ "$READER" = kc2 ] && [ "${KC2_FALLBACK_RD:-1}" = 1 ]; then
+    # KC2_PIPE: MIXED READERS.  The KC2 checker has a fixed Par and a restricted leaf/cut vocabulary; an item whose converter errors are ALL of the kinds `lane overflow` / `kc2 unsupported` is re-prepared with the RD reader in the same job
+    # (same engine output, same item theorem; the statement gate is reader independent: stmt_mod16/cells16 modulo the T0 literals).  The kc2 attempt log is kept as keep/<id>/kc2_attempt.log.
+    NERR0=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NKC0=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS)' "out/st7r/$id/conv.log" 2>/dev/null)
+    if [ "${NERR0:-0}" -gt 0 ] && [ "$NERR0" = "$NKC0" ]; then
+      mkdir -p "$P/keep/$id"; { echo "kc2 attempt: $NKC0 chunk errors"; grep '^ERROR' "out/st7r/$id/conv.log" | sort | uniq -c | sort -rn | head -5; tail -c 1500 "$P/item_$id.log"; } > "$P/keep/$id/kc2_attempt.log"
+      echo "rd" > "$Q/reader_$id"; echo "=== $id: KC2 cannot take the item ($NKC0 errors), falling back to READER=rd"
+      if READER=rd PHASE=prep SRCDIR="out/gen/$id" CELL="$JOB" bash "$JOB2" "$id" "$WORKERS" 0 > "$P/item_$id.log" 2>&1 && [ -f "out/st7r/$id/prep.env" ]; then PREPOK=1; fi
+    fi
+  fi
+  if [ "$PREPOK" = 1 ]; then
     SEQ=$((SEQ+1)); echo "$id" >> "$Q/order.txt"; cp "out/st7r/$id/modules.list" "$Q/.tmp_$id"; mv "$Q/.tmp_$id" "$Q/$(printf %04d $SEQ)_$id.list"
   else savefail "$id"
     # KIND-2 content (kind != 0 witness, unsupported by the leaf converter, deterministic; found j00006/110d5ae8): every converter ERROR line is that message => held, not a failure of the check
     NERR=$(grep -c '^ERROR' "out/st7r/$id/conv.log" 2>/dev/null); NK2=$(grep -c '^ERROR.*kind != 0 witness' "out/st7r/$id/conv.log" 2>/dev/null)
-    NKC=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow)' "out/st7r/$id/conv.log" 2>/dev/null)   # KC2_PIPE: constructs outside the KC2 checker (leaf flags other than the dominance leaf, tag 5/11) and lanes wider than Par 88 13 12 54 7
+    NKC=$(grep -cE '^ERROR.*(kc2 unsupported|lane overflow|kc2 reference checker REJECTS)' "out/st7r/$id/conv.log" 2>/dev/null)   # KC2_PIPE: constructs outside the KC2 checker (leaf flags other than the dominance leaf, tag 5/11) and lanes wider than Par 88 13 12 54 7
     if [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$NK2" ]; then row "$id" SKIP_KIND2 "converter: kind != 0 witness not supported by the lemma leaf ($NK2 chunk errors); held, needs the kind-2 converter"
     elif [ "${NERR:-0}" -gt 0 ] && [ "$NERR" = "$((NK2+NKC))" ] && [ "$READER" = kc2 ]; then row "$id" SKIP_KC2 "converter: $NKC chunk errors outside the KC2 checker (kc2 unsupported / lane overflow) and $NK2 kind-2; held, rerun with READER=rd"
     else row "$id" FAIL_REPLAY "prep failed, see keep/$id/tail.log"; tail -8 "$P/item_$id.log"; echo "$id" >> "$Q/fails"; fi

@@ -28,7 +28,7 @@ def modwall(a):
                 except ValueError: pass
     return s, n
 out = []; P = out.append
-R = {a: row(a) for a in ARMS}; W = {a: kv('%s/%s/wall.txt' % (D, a)) for a in ARMS}
+R = {a: row(a) for a in ARMS}; W = {a: kv('%s/%s/wall_%s.txt' % (D, a, a)) for a in ARMS}
 cols = ['arm', 'reader', 'host', 'nodes', 'chunks', 'tokens', 'kernel_s', 'elab_s', 'module_overhead_s', 'modules', 'build_wall_s', 'job_wall_s', 'conv_wall_s', 'cpu_chunkmods_s', 'maxrss_mb', 'peak_anon_mb', 'ms_per_node_job', 'kernel_ms_per_leaf']
 P('\t'.join(cols))
 M = {}

@@ -43,8 +43,10 @@ if [ "$READER" = rv ] || [ "$READER" = rd ] || [ "$READER" = kc2 ]; then DICTARG
 if [ "$READER" = rd ]; then DICTARG="$DICTARG rd=1"; fi   # DIRECT_LEAF: converter emits the dominance leaf (flag 6)
 if [ "$READER" = kc2 ]; then   # KC2_PIPE: converter emits the KC2 token stream (nonce on every token); St7R Par fixed to 88,13,12,54,7 (the Par of KC2.PAR); fused conversion only; KC2CHECK=1 also runs the exact reference checker inside the converter
   [ "$FUSED" = 1 ] || { echo "READER=kc2 needs FUSED=1"; exit 1; }
-  [ -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/ParFinal.olean ] || { echo "KC2 soundness chain (LRSpectrumFull.Delta5.N7.KC2.ParFinal) is not built"; exit 1; }
-  DICTARG="$DICTARG kc2=1 par=88,13,12,54,7"; [ "${KC2CHECK:-0}" = 1 ] && DICTARG="$DICTARG kc2check=1"
+  # KC2PAR=narrow (default): Par 88,13,12,54,7 = KC2.PAR (ParFinal); KC2PAR=wide: Par 88,13,13,59,7 = KC2.PAR2 (ParWide), for the big items (PARMAX MB up to 58); one Par per job
+  case "${KC2PAR:-narrow}" in wide) KCPARV=88,13,13,59,7; KCMOD=ParWide; KCTHM="KC2.chunk_closedKC_PAR2'";; *) KCPARV=88,13,12,54,7; KCMOD=ParFinal; KCTHM="KC2.chunk_closedKC_PAR'";; esac
+  [ -f .lake/build/lib/lean/LRSpectrumFull/Delta5/N7/KC2/$KCMOD.olean ] || { echo "KC2 soundness chain (LRSpectrumFull.Delta5.N7.KC2.$KCMOD) is not built"; exit 1; }
+  DICTARG="$DICTARG kc2=1 par=$KCPARV"; [ "${KC2CHECK:-0}" = 1 ] && DICTARG="$DICTARG kc2check=1"
 fi
 if [ "$FUSED" = 1 ]; then   # ST7R_FUSED: ONE walk; the converter packs at the end with the lane widths of the whole item (D2 width fix inside the converter)
   printf 'conv0\t0\t0\t0\t0\n' >> "$STG"
@@ -91,7 +93,7 @@ import $DMOD
 import RHE.$LAST
 #check @RHE.$LAST.item_good
 #print axioms $DTHM
-$( [ "$READER" = kc2 ] && echo "#print axioms KC2.chunk_closedKC_PAR'" )
+$( [ "$READER" = kc2 ] && { [ "${KC2PAR:-narrow}" = wide ] && echo "#print axioms KC2.chunk_closedKC_PAR2'" || echo "#print axioms KC2.chunk_closedKC_PAR'"; } )
 #print axioms RHE.$LAST.item_good
 LEAN
 if [ "$NEG" = 1 ]; then   # truncate the token list of the root chunk (last module, last tokdef line) to its first 12 tokens
