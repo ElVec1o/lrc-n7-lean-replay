@@ -14,7 +14,7 @@ while true; do
   if [ "$MB" -gt "$CEIL" ]; then
     over=$((over+1))
     if [ "$over" = 1 ]; then echo "$(date -u +%T) OVER ceiling: rss=$MB > $CEIL (stop file touched)" >> "$LOG"; [ -n "$STOP" ] && touch "$STOP"; fi
-    if [ "$over" -ge 10 ]; then echo "$(date -u +%T) MEMKILL rss=$MB > $CEIL" >> "$LOG"; kill -9 $(echo "$P" | tr ',' ' ') 2>/dev/null; fi
+    if [ "$over" -ge "${OVERN:-10}" ]; then echo "$(date -u +%T) MEMKILL rss=$MB > $CEIL" >> "$LOG"; kill -9 $(echo "$P" | tr ',' ' ') 2>/dev/null; fi
   else over=0; fi
   sleep 2
 done
