@@ -54,10 +54,14 @@ def ax_ok(a):
     return n >= 2
 gate('axioms standard only', all(ax_ok(a) for a in ARMS))
 def hv(a, k): return kv('%s/%s/hashes.txt' % (D, a)).get(k)
-sm = set(hv(a, 'stmt_mod16') for a in ARMS); ce = set(hv(a, 'cells16') for a in ARMS)
-gate('stmt_mod16 equal in all arms', len(sm) == 1 and None not in sm, str(sorted(map(str, sm)))); gate('cells16 equal in all arms', len(ce) == 1 and None not in ce, str(sorted(map(str, ce))))
+def same_eng(e): return [a for a in ARMS if W[a].get('engine') == e]
+for e in ('prod', 'reuse'):
+    sm = set(hv(a, 'stmt_mod16') for a in same_eng(e)); ce = set(hv(a, 'cells16') for a in same_eng(e))
+    gate('stmt_mod16/cells16 equal among %s arms (whole-decl gate)' % e, len(sm) == 1 and len(ce) == 1 and None not in sm, str(sorted(map(str, sm))) + ' ' + str(sorted(map(str, ce))))
+rt = set(hv(a, 'root16') for a in ARMS)
+gate('ITEM statement root16 equal in ALL arms', len(rt) == 1 and None not in rt, str(sorted(map(str, rt))) + ' (item_good + decoded root cell T0_0)')
 gate('rd_fallback 0 in all arms', all(hv(a, 'rd_fallback') == '0' for a in ARMS))
-gate('STATEMENT GATE vs stmtref (job log)', all('STATEMENT GATE OK' in open('%s/%s/job.log' % (D, a)).read() or 'STATEMENT GATE OK' in open('%s/job_%s.log' % (D, a)).read() for a in ARMS))
+gate('reference statement gate in job log (stmtref for prod, rootref for reuse)', all('STATEMENT GATE OK' in open('%s/%s/job.log' % (D, a)).read() for a in ARMS))
 for a in ARMS:
     if W[a].get('reader') == 'kc2':
         f = '%s/%s/conv.log' % (D, a); ls = [l for l in open(f, errors='replace') if l.startswith('KC2 chunks')] if os.path.exists(f) else []

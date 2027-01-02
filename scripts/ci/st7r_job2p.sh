@@ -131,9 +131,15 @@ if [ "$READER" = rd ] || [ "$READER" = kc2 ]; then
   [ -n "$RDL" ] || { echo "RD: converter printed no rd_leaves line (not in dominance mode?)"; exit 1; }
   if [ "$RDF" != 0 ] && [ "${RD_FALLBACK_FATAL:-0}" = 1 ]; then echo "RD FALLBACK: $RDF leaves took the flag-4 path"; exit 1; fi
 fi
-printf 'stmt_mod16 %s\ncells16 %s\nparw %s\nrd_leaves %s\nrd_fallback %s\n' "$SM16" "$CE16" "$PARW" "${RDL:--}" "${RDF:--}" >> "$O/hashes.txt"
+ROOT16=$(python3 -I scripts/ci/st7r_stmt_gate.py root "$O/decl.txt" "$PARW" | awk '{print $2}')
+printf 'stmt_mod16 %s\ncells16 %s\nparw %s\nrd_leaves %s\nrd_fallback %s\nroot16 %s\n' "$SM16" "$CE16" "$PARW" "${RDL:--}" "${RDF:--}" "$ROOT16" >> "$O/hashes.txt"
 echo "GATE stmt_mod16 $SM16 cells16 $CE16 parw $PARW rd_leaves ${RDL:--} rd_fallback ${RDF:--}"
-if [ -n "${STMTREF:-}" ] && [ -f "$STMTREF" ] && awk -v id="$ID" '$1==id{f=1} END{exit !f}' "$STMTREF"; then
+if [ "${ENGINE_REUSE:-0}" = 1 ]; then   # REUSE_PIPE: a reuse tree has other chunking, hence other hole theorems: the whole-decl gate does not apply; the ITEM statement (item_good + root cell T0_0, root16) is compared with data/st7r/rootref.tsv
+  if [ -f data/st7r/rootref.tsv ] && awk -v id="$ID" '$1==id{f=1} END{exit !f}' data/st7r/rootref.tsv; then
+    awk -v id="$ID" -v a="$ROOT16" '$1==id{ if ($2==a) ok=1; else bad=1 } END{ exit (ok && !bad) ? 0 : 1 }' data/st7r/rootref.tsv || { echo "ROOT STATEMENT GATE FAILED for $ID: root16 $ROOT16 differs from data/st7r/rootref.tsv"; exit 1; }
+    echo "ROOT STATEMENT GATE OK root16 $ROOT16"
+  else echo "ROOT STATEMENT GATE: no reference row for $ID (recorded only): root16 $ROOT16"; fi
+elif [ -n "${STMTREF:-}" ] && [ -f "$STMTREF" ] && awk -v id="$ID" '$1==id{f=1} END{exit !f}' "$STMTREF"; then
   awk -v id="$ID" -v a="$SM16" -v b="$CE16" '$1==id{ if ($2==a && $3==b) ok=1; else bad=1 } END{ exit (ok && !bad) ? 0 : 1 }' "$STMTREF" || { echo "STATEMENT GATE FAILED for $ID: (stmt_mod16,cells16)=($SM16,$CE16) differs from $STMTREF"; exit 1; }
   echo "STATEMENT GATE OK against $STMTREF"
 else echo "STATEMENT GATE: no reference row for $ID (recorded only)"; fi

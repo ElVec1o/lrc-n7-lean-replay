@@ -41,6 +41,10 @@ if __name__ == '__main__':
     c = sys.argv[1]
     if c == 'hash':
         a, b, n, m = hashes(sys.argv[2], int(sys.argv[3])); print('stmt_mod16 %s cells16 %s ndecl %d nT0 %d' % (a, b, n, m))
+    elif c == 'root':   # REUSE_PIPE: ITEM-level statement = the item_good declaration + the decoded root cell T0_0 (independent of the chunking of the tree, so a reuse tree and a production tree of one item must agree)
+        W = int(sys.argv[3]); ig = [l for l in open(sys.argv[2], encoding='utf-8').read().split('\n') if l.startswith('theorem item_good')]
+        mod, cells = load(sys.argv[2], W); assert len(ig) == 1 and 0 in cells, 'no item_good / T0_0'
+        print('root16 %s' % h(ig[0] + '|' + ','.join(map(str, cells[0]))))
     elif c == 'parw': print(parw(sys.argv[2]))
     elif c == 'cmp':
         ma, ca = load(sys.argv[2], int(sys.argv[3])); mb, cb = load(sys.argv[4], int(sys.argv[5]))

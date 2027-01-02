@@ -23,7 +23,7 @@ for arm in $ARMS; do
   t0=$(date +%s.%N)
   ENGINE_REUSE="$EM" bash scripts/ci/st7r_gen.sh "$ID" "out/gen/$ID" "$ENGINE" > "$D/gen_$arm.log" 2>&1; g=$?
   t1=$(date +%s.%N)
-  if [ "$g" = 0 ]; then READER="$R" KC2CHECK="$CK" CELL="reusecmp_$arm" SRCDIR="out/gen/$ID" bash scripts/ci/st7r_job2.sh "$ID" 3 0 > "$D/job_$arm.log" 2>&1; rc=$?; else rc=99; echo "GEN FAILED rc $g" > "$D/job_$arm.log"; fi
+  if [ "$g" = 0 ]; then ENGINE_REUSE="$EM" READER="$R" KC2CHECK="$CK" CELL="reusecmp_$arm" SRCDIR="out/gen/$ID" bash scripts/ci/st7r_job2.sh "$ID" 3 0 > "$D/job_$arm.log" 2>&1; rc=$?; else rc=99; echo "GEN FAILED rc $g" > "$D/job_$arm.log"; fi
   t2=$(date +%s.%N)
   kill -TERM "$sp"; wait "$sp" 2>/dev/null
   printf 'arm %s\nreader %s\nengine %s\nkc2check %s\nrc %s\ngen_wall_s %s\njob2_wall_s %s\ntotal_wall_s %s\nhost %s\nload_start %s\n' "$arm" "$R" "$([ $EM = 1 ] && echo reuse || echo prod)" "$CK" "$rc" "$(awk -v a="$t1" -v b="$t0" 'BEGIN{printf "%.1f", a-b}')" "$(awk -v a="$t2" -v b="$t1" 'BEGIN{printf "%.1f", a-b}')" "$(awk -v a="$t2" -v b="$t0" 'BEGIN{printf "%.1f", a-b}')" "$(lscpu | grep -i 'model name' | head -1 | sed 's/.*: *//; s/ /_/g')" "$(cut -d' ' -f1-3 /proc/loadavg)" > "$D/wall_$arm.txt"
@@ -39,7 +39,7 @@ NID=adc8c48c3215215c
 for nr in kc2 rd; do
   wipe; echo "##### NEG reuse+$nr item $NID start $(date -u +%T)"
   if ENGINE_REUSE=1 bash scripts/ci/st7r_gen.sh "$NID" "out/gen/$NID" "$ENGINE" > "$D/gen_neg_$nr.log" 2>&1; then
-    READER=$nr KC2CHECK=0 CELL="reusecmp_neg_$nr" SRCDIR="out/gen/$NID" bash scripts/ci/st7r_job2.sh "$NID" 3 1 > "$D/job_neg_$nr.log" 2>&1; tail -4 "$D/job_neg_$nr.log"
+    ENGINE_REUSE=1 READER=$nr KC2CHECK=0 CELL="reusecmp_neg_$nr" SRCDIR="out/gen/$NID" bash scripts/ci/st7r_job2.sh "$NID" 3 1 > "$D/job_neg_$nr.log" 2>&1; tail -4 "$D/job_neg_$nr.log"
     grep -q "ST7R NEG $NID OK" "$D/job_neg_$nr.log" && echo NEG_OK > "$D/neg_$nr.txt" || { echo NEG_BAD > "$D/neg_$nr.txt"; ok=0; }
   else echo NEG_BAD > "$D/neg_$nr.txt"; cat "$D/gen_neg_$nr.log" | tail -3; ok=0; fi
   mkdir -p "$D/neg_$nr"; cp "out/st7r/$NID/neg_errors.txt" "$D/job_neg_$nr.log" "$D/neg_$nr/" 2>/dev/null
