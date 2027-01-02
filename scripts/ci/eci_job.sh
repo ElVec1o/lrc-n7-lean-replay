@@ -37,7 +37,7 @@ if [ "$MODE" = census ]; then
     echo "$ROW" | cut -f7 | tr ',' '\n' > "$O/queue.log"; : > "$O/done.log"
   fi
   NQ0=$(wc -l < "$O/queue.log"); ND0=$(wc -l < "$O/done.log")
-  QB=1000000; case "$NAME" in probe*) QB=200000;; esac   # probe shards: budget 200k nodes, to read time and memory per node of a heavy item in minutes (not the canonical tree)
+  QB=1000000; case "$NAME" in probe*) QB=200000;; samp*) QB=${SAMP_QB:-100000};; esac   # probe shards: budget 200k nodes, to read time and memory per node of a heavy item in minutes (not the canonical tree)
   bash scripts/ci/eci_memguard.sh "$CEIL_MB" "$O/guard.log" "out=$O " "$O/STOP" & GPID=$!
   t0=$(date +%s)
   timeout -k 30 "$TMO_S" "$TIMEBIN" -f 'engine wall %e user %U sys %S maxrss_kb %M' "$ENGINE" n=7 D=9 wins=$S7 w2max=59/5 "il=$P5;$M4" icl=127 id=B $OPT out="$O" thr="$THR" stop=0 nostream=1 qb="$QB" wall="$WALL_S" > "$O/engine.out" 2> "$O/engine.err"

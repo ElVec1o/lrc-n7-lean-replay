@@ -14,14 +14,14 @@ while True:
     if time.time() - t0 > float(os.environ.get('MAXWAIT_S', '86400')): sys.exit('gave up waiting for the cap')
     time.sleep(600)
 before = subprocess.run(['gh', 'run', 'list', '-R', REPO, '-w', wf, '--limit', '1', '--json', 'databaseId'], capture_output=True, text=True).stdout
-cmd = ['gh', 'workflow', 'run', wf, '-R', REPO, '--ref', 'engineci']
+cmd = ['gh', 'workflow', 'run', wf, '-R', REPO, '--ref', os.environ.get('REF', 'engineci2')]
 for f in fields: cmd += ['-f', f]
 r = subprocess.run(cmd, capture_output=True, text=True); print(r.stdout + r.stderr, flush=True)
 if r.returncode: sys.exit(1)
 old = json.loads(before)[0]['databaseId'] if json.loads(before) else 0
 for _ in range(30):
     time.sleep(10)
-    out = subprocess.run(['gh', 'run', 'list', '-R', REPO, '-w', wf, '--branch', 'engineci', '--limit', '3', '--json', 'databaseId,createdAt'], capture_output=True, text=True).stdout
+    out = subprocess.run(['gh', 'run', 'list', '-R', REPO, '-w', wf, '--branch', os.environ.get('REF', 'engineci2'), '--limit', '3', '--json', 'databaseId,createdAt'], capture_output=True, text=True).stdout
     ids = [x['databaseId'] for x in json.loads(out) if x['databaseId'] > old]
     if ids: print('RUN', max(ids)); sys.exit(0)
 sys.exit('run id not found')
